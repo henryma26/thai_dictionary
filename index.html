@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f766e" />
+    <meta name="description" content="離線、快速的泰文雙向字典" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <title>泰語快查</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">THAI POCKET DICTIONARY</p>
+          <h1>泰語快查</h1>
+        </div>
+        <div id="networkStatus" class="status-pill" aria-live="polite">
+          <span class="status-dot"></span>
+          <span>可離線使用</span>
+        </div>
+      </header>
+
+      <main>
+        <section id="searchView" class="view active" aria-labelledby="searchTab">
+          <div class="search-wrap">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="m21 21-4.35-4.35m2.35-5.15a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z" />
+            </svg>
+            <input
+              id="searchInput"
+              type="search"
+              enterkeyhint="search"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="輸入泰文、中文或英文"
+              aria-label="搜尋詞彙"
+            />
+            <button id="clearSearch" class="icon-button clear-button" type="button" aria-label="清除搜尋" hidden>×</button>
+          </div>
+
+          <div id="recentSection" class="recent-section" hidden>
+            <div class="section-heading">
+              <h2>最近搜尋</h2>
+              <button id="clearRecent" class="text-button" type="button">清除</button>
+            </div>
+            <div id="recentChips" class="chips"></div>
+          </div>
+
+          <div id="resultMeta" class="result-meta" aria-live="polite"></div>
+          <div id="results" class="results"></div>
+
+          <div id="emptyLibrary" class="empty-state" hidden>
+            <div class="empty-icon">ก</div>
+            <h2>先匯入你的詞庫</h2>
+            <p>選擇從 Notion 匯出的 CSV，資料只會儲存在這部裝置。</p>
+            <button class="primary-button import-trigger" type="button">匯入 CSV</button>
+          </div>
+
+          <div id="searchHint" class="empty-state compact" hidden>
+            <div class="empty-icon small">ค้น</div>
+            <h2>開始搜尋</h2>
+            <p>可輸入泰文、中文、英文，或 Remark 內的筆記。</p>
+          </div>
+        </section>
+
+        <section id="favoritesView" class="view" aria-labelledby="favoritesTab">
+          <div class="page-heading">
+            <p class="eyebrow">SAVED WORDS</p>
+            <h2>收藏詞彙</h2>
+          </div>
+          <div id="favoriteResults" class="results"></div>
+          <div id="emptyFavorites" class="empty-state compact">
+            <div class="empty-icon small">☆</div>
+            <h2>還未有收藏</h2>
+            <p>在搜尋結果按星號，方便日後溫習。</p>
+          </div>
+        </section>
+
+        <section id="libraryView" class="view" aria-labelledby="libraryTab">
+          <div class="page-heading">
+            <p class="eyebrow">YOUR LIBRARY</p>
+            <h2>詞庫管理</h2>
+          </div>
+
+          <div class="panel library-card">
+            <div class="library-stat">
+              <span id="wordCount" class="stat-number">0</span>
+              <span>個詞彙</span>
+            </div>
+            <dl>
+              <div>
+                <dt>資料來源</dt>
+                <dd id="sourceName">尚未匯入</dd>
+              </div>
+              <div>
+                <dt>最後更新</dt>
+                <dd id="lastUpdated">—</dd>
+              </div>
+            </dl>
+            <button class="primary-button import-trigger" type="button">匯入／更新 CSV</button>
+            <p class="privacy-note">匯入會取代現有詞庫，但不會刪除仍然對應得到的收藏。檔案不會上傳。</p>
+          </div>
+
+          <div class="panel settings-card">
+            <label class="toggle-row">
+              <span>
+                <strong>搜尋 Remark</strong>
+                <small>包括讀音及個人筆記</small>
+              </span>
+              <input id="searchRemarks" type="checkbox" checked />
+              <span class="toggle" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <button id="installButton" class="secondary-button" type="button" hidden>安裝到主畫面</button>
+        </section>
+      </main>
+
+      <nav class="bottom-nav" aria-label="主要導覽">
+        <button id="searchTab" class="nav-item active" type="button" data-view="searchView">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m20 20-4-4m2-5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z" /></svg>
+          <span>搜尋</span>
+        </button>
+        <button id="favoritesTab" class="nav-item" type="button" data-view="favoritesView">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.78 5.63 6.22.9-4.5 4.39 1.06 6.2L12 17.2l-5.56 2.92 1.06-6.2L3 9.53l6.22-.9L12 3Z" /></svg>
+          <span>收藏</span>
+        </button>
+        <button id="libraryTab" class="nav-item" type="button" data-view="libraryView">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v17H7.5A2.5 2.5 0 0 0 5 21.5v-17Zm0 0v17M9 7h7M9 11h7" /></svg>
+          <span>詞庫</span>
+        </button>
+      </nav>
+    </div>
+
+    <input id="csvInput" type="file" accept=".csv,text/csv" hidden />
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <dialog id="importDialog">
+      <div class="dialog-content">
+        <div id="dialogIcon" class="dialog-icon">✓</div>
+        <h2 id="dialogTitle">匯入完成</h2>
+        <p id="dialogMessage"></p>
+        <button id="dialogClose" class="primary-button" type="button">完成</button>
+      </div>
+    </dialog>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
