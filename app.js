@@ -12,6 +12,9 @@ const STORAGE_KEYS = {
   theme: "thai-dictionary-theme",
   tts: "thai-dictionary-tts",
   voices: "thai-dictionary-eleven-voices",
+  gemini: "thai-dictionary-gemini",
+  geminiModels: "thai-dictionary-gemini-models",
+  translateHistory: "thai-dictionary-translate-history",
 };
 
 const DEFAULT_TTS = {
@@ -21,10 +24,25 @@ const DEFAULT_TTS = {
   fallbackToSystem: true,
 };
 
+const DEFAULT_GEMINI = {
+  apiKey: "",
+  modelId: "gemini-3.5-flash-lite",
+};
+
+const BUILTIN_GEMINI_MODELS = [
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite（推薦，快速省額度）" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash（最高翻譯與理解質素）" },
+  { id: "gemini-flash-latest", label: "Gemini Flash Latest（自動最新 Flash）" },
+  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite（舊版穩定）" },
+];
+
 const savedTts = loadJson(STORAGE_KEYS.tts, {});
+const savedGemini = loadJson(STORAGE_KEYS.gemini, {});
 const savedFavorites = loadJson(STORAGE_KEYS.favorites, []);
 const savedRecents = loadJson(STORAGE_KEYS.recents, []);
 const savedVoices = loadJson(STORAGE_KEYS.voices, []);
+const savedGeminiModels = loadJson(STORAGE_KEYS.geminiModels, []);
+const savedTranslateHistory = loadJson(STORAGE_KEYS.translateHistory, []);
 
 const state = {
   activeView: "searchView",
@@ -39,6 +57,13 @@ const state = {
     ...(savedTts && typeof savedTts === "object" ? savedTts : {}),
   },
   voices: Array.isArray(savedVoices) ? savedVoices : [],
+  gemini: {
+    ...DEFAULT_GEMINI,
+    ...(savedGemini && typeof savedGemini === "object" ? savedGemini : {}),
+  },
+  geminiModels: Array.isArray(savedGeminiModels) ? savedGeminiModels : [],
+  translateHistory: Array.isArray(savedTranslateHistory) ? savedTranslateHistory : [],
+  currentTranslation: null,
   cachedAudioKeys: new Set(),
   audioCacheCount: 0,
   audioCacheBytes: 0,
@@ -66,6 +91,26 @@ const elements = {
   recentSection: document.querySelector("#recentSection"),
   recentChips: document.querySelector("#recentChips"),
   clearRecent: document.querySelector("#clearRecent"),
+
+  translateSetupBadge: document.querySelector("#translateSetupBadge"),
+  translateInput: document.querySelector("#translateInput"),
+  clearTranslateBtn: document.querySelector("#clearTranslateBtn"),
+  runTranslateBtn: document.querySelector("#runTranslateBtn"),
+  translateLoading: document.querySelector("#translateLoading"),
+  translateResultCard: document.querySelector("#translateResultCard"),
+  copyTranslateThaiBtn: document.querySelector("#copyTranslateThaiBtn"),
+  translateThaiOutputBtn: document.querySelector("#translateThaiOutputBtn"),
+  translateThaiText: document.querySelector("#translateThaiText"),
+  translateRomanization: document.querySelector("#translateRomanization"),
+  translateCantoneseHint: document.querySelector("#translateCantoneseHint"),
+  translatePlayBtn: document.querySelector("#translatePlayBtn"),
+  translateSlowBtn: document.querySelector("#translateSlowBtn"),
+  translateNote: document.querySelector("#translateNote"),
+  translateBreakdownSection: document.querySelector("#translateBreakdownSection"),
+  translateBreakdownList: document.querySelector("#translateBreakdownList"),
+  translateHistorySection: document.querySelector("#translateHistorySection"),
+  translateHistoryList: document.querySelector("#translateHistoryList"),
+  clearTranslateHistoryBtn: document.querySelector("#clearTranslateHistoryBtn"),
 
   favoriteCountBadge: document.querySelector("#favoriteCountBadge"),
   startFavoritesFlashcards: document.querySelector("#startFavoritesFlashcards"),
@@ -137,6 +182,14 @@ const elements = {
   preloadProgressText: document.querySelector("#preloadProgressText"),
   cancelPreloadBtn: document.querySelector("#cancelPreloadBtn"),
   ttsFallbackToggle: document.querySelector("#ttsFallbackToggle"),
+  geminiSettingsCard: document.querySelector("#geminiSettingsCard"),
+  geminiStatusBadge: document.querySelector("#geminiStatusBadge"),
+  geminiApiKey: document.querySelector("#geminiApiKey"),
+  toggleGeminiKeyVisibility: document.querySelector("#toggleGeminiKeyVisibility"),
+  geminiModel: document.querySelector("#geminiModel"),
+  fetchGeminiModelsBtn: document.querySelector("#fetchGeminiModelsBtn"),
+  saveGeminiBtn: document.querySelector("#saveGeminiBtn"),
+  testGeminiBtn: document.querySelector("#testGeminiBtn"),
   searchRemarks: document.querySelector("#searchRemarks"),
   themeButtons: document.querySelectorAll(".theme-btn"),
   networkStatus: document.querySelector("#networkStatus"),
@@ -157,6 +210,7 @@ let activeAudioUrl = null;
 let activeAudioAbort = null;
 let activeButton = null;
 let preloadAbortController = null;
+let translateAbortController = null;
 
 function loadJson(key, fallback) {
   try {
@@ -1455,6 +1509,453 @@ function gradeFlashcard(known) {
   renderFlashcards({ autoPlayListen: fc.mode === "listen" });
 }
 
+/* ==================== Google Gemini Cantonese -> Spoken Thai Translator ==================== */
+
+function isGeminiConfigured() {
+  return Boolean(state.gemini.apiKey.trim());
+}
+
+function renderGeminiModelOptions() {
+  const select = elements.geminiModel;
+  const currentModel = state.gemini.modelId || DEFAULT_GEMINI.modelId;
+  select.replaceChildren();
+
+  const merged = new Map();
+  BUILTIN_GEMINI_MODELS.forEach((m) => merged.set(m.id, m.label));
+  state.geminiModels.forEach((m) => {
+    if (m?.id && !merged.has(m.id)) {
+      merged.set(m.id, m.label || m.id);
+    }
+  });
+  if (currentModel && !merged.has(currentModel)) {
+    merged.set(currentModel, currentModel);
+  }
+
+  merged.forEach((label, id) => {
+    const option = document.createElement("option");
+    option.value = id;
+    option.textContent = label;
+    select.append(option);
+  });
+
+  select.value = currentModel;
+}
+
+function syncGeminiSettingsUI() {
+  elements.geminiApiKey.value = state.gemini.apiKey;
+  renderGeminiModelOptions();
+
+  const configured = isGeminiConfigured();
+  const shortModel = state.gemini.modelId || DEFAULT_GEMINI.modelId;
+  elements.geminiStatusBadge.textContent = configured ? `已啟用 (${shortModel})` : "未設定";
+  elements.geminiStatusBadge.classList.toggle("active", configured);
+
+  elements.translateSetupBadge.textContent = configured ? `Gemini · ${shortModel}` : "未設 Gemini Key（點此設定）";
+  elements.translateSetupBadge.classList.toggle("active", configured);
+}
+
+function saveGeminiSettingsFromInputs({ silent = false } = {}) {
+  state.gemini = {
+    apiKey: elements.geminiApiKey.value.trim(),
+    modelId: elements.geminiModel.value || DEFAULT_GEMINI.modelId,
+  };
+  saveJson(STORAGE_KEYS.gemini, state.gemini);
+  syncGeminiSettingsUI();
+  if (!silent) showToast("已儲存 Gemini 翻譯設定");
+}
+
+async function fetchGeminiModels() {
+  const apiKey = elements.geminiApiKey.value.trim();
+  if (!apiKey) {
+    showToast("請先輸入 Gemini API Key");
+    elements.geminiApiKey.focus();
+    return;
+  }
+
+  elements.fetchGeminiModelsBtn.disabled = true;
+  elements.fetchGeminiModelsBtn.textContent = "載入中...";
+
+  try {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": apiKey },
+    });
+    if (!response.ok) {
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        throw new Error("Gemini API Key 無效或未啟用");
+      }
+      throw new Error(`無法載入模型清單 (${response.status})`);
+    }
+    const data = await response.json();
+    const models = (data.models || [])
+      .filter(
+        (m) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes("generateContent") &&
+          typeof m.name === "string" &&
+          m.name.includes("gemini") &&
+          !m.name.includes("embedding") &&
+          !m.name.includes("tts") &&
+          !m.name.includes("image"),
+      )
+      .map((m) => {
+        const id = m.name.replace(/^models\//, "");
+        return {
+          id,
+          label: m.displayName ? `${m.displayName} (${id})` : id,
+        };
+      });
+
+    state.geminiModels = models;
+    saveJson(STORAGE_KEYS.geminiModels, models);
+    renderGeminiModelOptions();
+    showToast(`已載入 ${models.length} 個可用 Gemini 模型`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "載入模型清單失敗");
+  } finally {
+    elements.fetchGeminiModelsBtn.disabled = false;
+    elements.fetchGeminiModelsBtn.textContent = "載入可用模型";
+  }
+}
+
+async function callGeminiSpokenThai(cantoneseText, signal) {
+  const apiKey = state.gemini.apiKey.trim();
+  const modelId = state.gemini.modelId || DEFAULT_GEMINI.modelId;
+
+  const systemInstruction = [
+    "你是一位精通香港廣東話與曼谷地道泰文口語（ภาษาพูด）的雙語老師。",
+    "請將使用者輸入的香港廣東話句子，翻譯成泰國人日常真正會講的地道口語泰文（不要生硬書面語）。",
+    "嚴格只回傳符合 JSON schema 的資料：",
+    "- thai：純泰文口語句子（不要夾雜括號、羅馬拼音或中文，方便直接交給語音合成朗讀）。",
+    "- romanization：清晰易讀的泰文羅馬拼音（音節用連字號或空白分開，例如 mai sai phet na khrap）。",
+    "- cantoneseHint：香港廣東話近似諧音提示，幫助用家快速讀出口語語感。",
+    "- note：一句簡短香港廣東話用法貼士（例如提提男講 ครับ／女講 ค่ะ，或地道省略用法）。",
+    "- breakdown：按句子順序逐個詞語／短語拆解，每項包含 thai（純泰文詞）、romanization（拼音）、cantoneseHint（廣東話諧音）、meaning（簡短廣東話意思）。",
+  ].join("\n");
+
+  const body = {
+    system_instruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: `請將以下廣東話轉成地道泰文口語：\n${cantoneseText}` }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.3,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          thai: { type: "STRING" },
+          romanization: { type: "STRING" },
+          cantoneseHint: { type: "STRING" },
+          note: { type: "STRING" },
+          breakdown: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                thai: { type: "STRING" },
+                romanization: { type: "STRING" },
+                cantoneseHint: { type: "STRING" },
+                meaning: { type: "STRING" },
+              },
+              required: ["thai", "romanization", "meaning"],
+            },
+          },
+        },
+        required: ["thai", "romanization", "breakdown"],
+      },
+    },
+  };
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const errData = await response.json();
+      detail = errData?.error?.message || "";
+    } catch {
+      // ignore
+    }
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      throw new Error(detail || "Gemini API Key 無效或未授權");
+    }
+    if (response.status === 404) {
+      throw new Error("所選 Gemini 模型不可用，請到詞庫頁切換模型");
+    }
+    if (response.status === 429) {
+      throw new Error("Gemini API 請求次數已達上限，請稍後再試");
+    }
+    throw new Error(detail || `Gemini 連線錯誤 (${response.status})`);
+  }
+
+  const data = await response.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
+  if (!rawText) {
+    throw new Error("Gemini 沒有回傳翻譯結果，請再試一次");
+  }
+
+  const cleanedJson = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleanedJson);
+  } catch {
+    throw new Error("翻譯格式解析失敗，請再試一次");
+  }
+
+  if (!parsed?.thai) {
+    throw new Error("翻譯結果缺少泰文內容，請再試一次");
+  }
+
+  return {
+    source: cantoneseText,
+    thai: cleanTtsText(parsed.thai),
+    romanization: String(parsed.romanization ?? "").trim(),
+    cantoneseHint: String(parsed.cantoneseHint ?? "").trim(),
+    note: String(parsed.note ?? "").trim(),
+    breakdown: Array.isArray(parsed.breakdown)
+      ? parsed.breakdown
+          .filter((item) => item && item.thai)
+          .map((item) => ({
+            thai: cleanTtsText(item.thai),
+            romanization: String(item.romanization ?? "").trim(),
+            cantoneseHint: String(item.cantoneseHint ?? "").trim(),
+            meaning: String(item.meaning ?? "").trim(),
+          }))
+      : [],
+    createdAt: Date.now(),
+  };
+}
+
+function renderTranslationResult(result) {
+  state.currentTranslation = result;
+  if (!result) {
+    elements.translateResultCard.hidden = true;
+    return;
+  }
+
+  elements.translateResultCard.hidden = false;
+  elements.translateThaiText.textContent = result.thai;
+  elements.translateRomanization.textContent = result.romanization || "";
+  elements.translateRomanization.hidden = !result.romanization;
+
+  if (result.cantoneseHint) {
+    elements.translateCantoneseHint.hidden = false;
+    elements.translateCantoneseHint.textContent = `廣東話近似讀音：${result.cantoneseHint}`;
+  } else {
+    elements.translateCantoneseHint.hidden = true;
+  }
+
+  if (result.note) {
+    elements.translateNote.hidden = false;
+    elements.translateNote.textContent = `口語小貼士：${result.note}`;
+  } else {
+    elements.translateNote.hidden = true;
+  }
+
+  const items = Array.isArray(result.breakdown) ? result.breakdown : [];
+  elements.translateBreakdownList.replaceChildren();
+  elements.translateBreakdownSection.hidden = items.length === 0;
+
+  if (items.length > 0) {
+    const fragment = document.createDocumentFragment();
+    items.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "breakdown-item";
+
+      const speakBtn = document.createElement("button");
+      const isCached = hasCachedAudioForText(item.thai);
+      speakBtn.type = "button";
+      speakBtn.className = `card-icon-btn speak-button breakdown-speak-btn${isCached ? " cached" : ""}`;
+      speakBtn.dataset.ttsText = cleanTtsText(item.thai);
+      speakBtn.title = isCached ? "播放詞語發音（已離線快取）" : "播放詞語發音";
+      speakBtn.setAttribute("aria-label", `播放 ${item.thai} 的發音`);
+      speakBtn.innerHTML =
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7"/></svg><span class="cache-dot" aria-hidden="true"></span>';
+
+      const body = document.createElement("button");
+      body.type = "button";
+      body.className = "breakdown-content-btn";
+      body.setAttribute("aria-label", `聽 ${item.thai} 發音`);
+
+      const topLine = document.createElement("div");
+      topLine.className = "breakdown-top";
+
+      const thaiSpan = document.createElement("span");
+      thaiSpan.className = "breakdown-thai";
+      thaiSpan.lang = "th";
+      thaiSpan.textContent = item.thai;
+
+      const meaningSpan = document.createElement("span");
+      meaningSpan.className = "breakdown-meaning";
+      meaningSpan.textContent = item.meaning;
+
+      topLine.append(thaiSpan, meaningSpan);
+
+      const phoneticLine = document.createElement("div");
+      phoneticLine.className = "breakdown-phonetic";
+      const phoneticParts = [item.romanization, item.cantoneseHint ? `約讀：${item.cantoneseHint}` : ""].filter(
+        Boolean,
+      );
+      phoneticLine.textContent = phoneticParts.join(" · ");
+
+      body.append(topLine);
+      if (phoneticParts.length > 0) body.append(phoneticLine);
+
+      const playWord = () => speakThai(item.thai, { rate: 1.0, triggerBtn: speakBtn });
+      speakBtn.addEventListener("click", playWord);
+      body.addEventListener("click", playWord);
+
+      row.append(speakBtn, body);
+      fragment.append(row);
+    });
+    elements.translateBreakdownList.append(fragment);
+  }
+}
+
+function saveTranslationToHistory(result) {
+  const key = normalize(result.source);
+  state.translateHistory = [
+    result,
+    ...state.translateHistory.filter((item) => normalize(item.source) !== key),
+  ].slice(0, 15);
+  saveJson(STORAGE_KEYS.translateHistory, state.translateHistory);
+  renderTranslateHistory();
+}
+
+function renderTranslateHistory() {
+  const list = state.translateHistory;
+  elements.translateHistorySection.hidden = list.length === 0;
+  elements.translateHistoryList.replaceChildren();
+
+  const fragment = document.createDocumentFragment();
+  list.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "history-card";
+
+    const src = document.createElement("span");
+    src.className = "history-source";
+    src.textContent = item.source;
+
+    const thai = document.createElement("span");
+    thai.className = "history-thai";
+    thai.lang = "th";
+    thai.textContent = item.thai;
+
+    btn.append(src, thai);
+    btn.addEventListener("click", () => {
+      elements.translateInput.value = item.source;
+      renderTranslationResult(item);
+      elements.translateResultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    fragment.append(btn);
+  });
+  elements.translateHistoryList.append(fragment);
+}
+
+async function runCantoneseTranslation() {
+  const source = elements.translateInput.value.trim();
+  if (!source) {
+    showToast("請先輸入一句廣東話");
+    elements.translateInput.focus();
+    return;
+  }
+
+  // If offline, check local history for an exact match
+  if (!navigator.onLine) {
+    const cached = state.translateHistory.find((item) => normalize(item.source) === normalize(source));
+    if (cached) {
+      renderTranslationResult(cached);
+      showToast("離線模式：已載入本機翻譯紀錄");
+      return;
+    }
+    showToast("目前為離線狀態，無法呼叫 Gemini 翻譯");
+    return;
+  }
+
+  if (!isGeminiConfigured()) {
+    showToast("請先喺「詞庫」頁輸入 Google Gemini API Key");
+    openGeminiSettings();
+    return;
+  }
+
+  if (translateAbortController) {
+    translateAbortController.abort();
+  }
+  const controller = new AbortController();
+  translateAbortController = controller;
+
+  elements.runTranslateBtn.disabled = true;
+  elements.runTranslateBtn.textContent = "翻譯中...";
+  elements.translateLoading.hidden = false;
+
+  try {
+    const result = await callGeminiSpokenThai(source, controller.signal);
+    if (controller.signal.aborted) return;
+    renderTranslationResult(result);
+    saveTranslationToHistory(result);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    showToast(error instanceof Error ? error.message : "翻譯失敗，請稍後再試");
+  } finally {
+    if (translateAbortController === controller) {
+      translateAbortController = null;
+    }
+    elements.translateLoading.hidden = true;
+    elements.runTranslateBtn.disabled = false;
+    elements.runTranslateBtn.textContent = "翻譯成泰文口語";
+  }
+}
+
+async function testGeminiTranslation() {
+  saveGeminiSettingsFromInputs({ silent: true });
+  if (!isGeminiConfigured()) {
+    showToast("請先輸入 Gemini API Key");
+    elements.geminiApiKey.focus();
+    return;
+  }
+
+  elements.testGeminiBtn.disabled = true;
+  elements.testGeminiBtn.textContent = "測試中...";
+  try {
+    const result = await callGeminiSpokenThai("唔該唔好加辣");
+    showToast(`測試成功：${result.thai}`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "測試翻譯失敗");
+  } finally {
+    elements.testGeminiBtn.disabled = false;
+    elements.testGeminiBtn.textContent = "測試翻譯";
+  }
+}
+
+function openGeminiSettings() {
+  switchView("libraryView");
+  window.setTimeout(() => {
+    elements.geminiSettingsCard?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!state.gemini.apiKey.trim()) {
+      elements.geminiApiKey?.focus();
+    }
+  }, 120);
+}
+
 /* ==================== Recents, Library, Theme & Navigation ==================== */
 
 function addRecent(query) {
@@ -1490,6 +1991,7 @@ function updateLibraryDetails() {
       )
     : "—";
   syncTtsSettingsUI();
+  syncGeminiSettingsUI();
 }
 
 function applyTheme(theme) {
@@ -1568,6 +2070,10 @@ function switchView(viewId) {
     button.setAttribute("aria-current", active ? "page" : "false");
   });
 
+  if (viewId === "translateView") {
+    syncGeminiSettingsUI();
+    renderTranslateHistory();
+  }
   if (viewId === "favoritesView") renderFavorites();
   if (viewId === "libraryView") updateLibraryDetails();
   if (viewId === "flashcardsView") {
@@ -1771,6 +2277,64 @@ function bindEvents() {
     showToast("已清除本機音訊快取");
   });
 
+  // Translate view (Cantonese -> Spoken Thai)
+  elements.translateSetupBadge.addEventListener("click", openGeminiSettings);
+  document.querySelectorAll(".example-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      elements.translateInput.value = chip.dataset.sample || "";
+      elements.translateInput.focus();
+      if (isGeminiConfigured()) {
+        runCantoneseTranslation();
+      }
+    });
+  });
+  elements.translateInput.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      runCantoneseTranslation();
+    }
+  });
+  elements.runTranslateBtn.addEventListener("click", runCantoneseTranslation);
+  elements.clearTranslateBtn.addEventListener("click", () => {
+    elements.translateInput.value = "";
+    elements.translateInput.focus();
+  });
+  elements.copyTranslateThaiBtn.addEventListener("click", () => {
+    if (state.currentTranslation?.thai) copyThaiWord(state.currentTranslation.thai);
+  });
+  elements.translateThaiOutputBtn.addEventListener("click", () => {
+    if (state.currentTranslation?.thai) {
+      speakThai(state.currentTranslation.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
+    }
+  });
+  elements.translatePlayBtn.addEventListener("click", () => {
+    if (state.currentTranslation?.thai) {
+      speakThai(state.currentTranslation.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
+    }
+  });
+  elements.translateSlowBtn.addEventListener("click", () => {
+    if (state.currentTranslation?.thai) {
+      speakThai(state.currentTranslation.thai, { rate: 0.75, triggerBtn: elements.translateSlowBtn });
+    }
+  });
+  elements.clearTranslateHistoryBtn.addEventListener("click", () => {
+    if (!window.confirm("確定要清除全部最近翻譯紀錄？")) return;
+    state.translateHistory = [];
+    saveJson(STORAGE_KEYS.translateHistory, []);
+    renderTranslateHistory();
+    showToast("已清除翻譯紀錄");
+  });
+
+  // Gemini API settings
+  elements.toggleGeminiKeyVisibility.addEventListener("click", () => {
+    const isPassword = elements.geminiApiKey.type === "password";
+    elements.geminiApiKey.type = isPassword ? "text" : "password";
+    elements.toggleGeminiKeyVisibility.textContent = isPassword ? "隱藏" : "顯示";
+  });
+  elements.fetchGeminiModelsBtn.addEventListener("click", fetchGeminiModels);
+  elements.saveGeminiBtn.addEventListener("click", () => saveGeminiSettingsFromInputs());
+  elements.testGeminiBtn.addEventListener("click", testGeminiTranslation);
+
   // CSV Import & General Settings
   document.querySelectorAll(".import-trigger").forEach((button) => {
     button.addEventListener("click", () => elements.csvInput.click());
@@ -1833,6 +2397,7 @@ async function initialize() {
   updateLibraryDetails();
   renderSearch();
   renderFavorites();
+  renderTranslateHistory();
   buildFlashcardSession({ shuffle: true });
 }
 
