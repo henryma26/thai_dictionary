@@ -1,5 +1,5 @@
 {
-  "id": "./",
+  "id": "thai-pocket-dictionary",
   "name": "泰語快查",
   "short_name": "泰語快查",
   "description": "離線、快速的泰文雙向字典，支援 ElevenLabs AI 發音、口語／正式翻譯及閃卡溫習",
@@ -29,12 +29,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ]
 }
