@@ -74,88 +74,189 @@
           </div>
         </section>
 
-        <!-- Translate View (Cantonese -> Spoken Thai) -->
+        <!-- Translate View (Cantonese -> Spoken & Formal Thai + Saved Sentences) -->
         <section id="translateView" class="view" aria-labelledby="translateTab">
           <div class="page-heading page-heading-row">
             <div>
-              <p class="eyebrow">SPOKEN THAI AI</p>
-              <h2>口語翻譯</h2>
+              <p class="eyebrow">THAI TRANSLATOR</p>
+              <h2>泰文翻譯</h2>
             </div>
             <button id="translateSetupBadge" class="status-badge clickable-badge" type="button">未設 DeepSeek Key</button>
           </div>
 
-          <div class="panel translate-input-panel">
-            <label class="sr-only" for="translateInput">輸入廣東話句子</label>
-            <textarea
-              id="translateInput"
-              rows="3"
-              placeholder="打一句廣東話，例如：唔該唔好加辣、呢個幾多錢？"
-              aria-label="輸入廣東話句子"
-            ></textarea>
-
-            <div class="translate-examples" aria-label="例句快捷輸入">
-              <button class="chip example-chip" type="button" data-sample="唔該唔好加辣">唔該唔好加辣</button>
-              <button class="chip example-chip" type="button" data-sample="呢個幾多錢呀？">呢個幾多錢呀？</button>
-              <button class="chip example-chip" type="button" data-sample="唔該埋單">唔該埋單</button>
-              <button class="chip example-chip" type="button" data-sample="行過去要幾耐？">行過去要幾耐？</button>
-            </div>
-
-            <div class="translate-input-actions">
-              <button id="clearTranslateBtn" class="mini-outline-btn" type="button">清除</button>
-              <button id="runTranslateBtn" class="primary-button compact-btn" type="button">翻譯成泰文口語</button>
+          <div class="translate-subnav">
+            <div class="segmented full-segmented" role="tablist" aria-label="翻譯分區">
+              <button
+                id="translateSubTabRun"
+                class="segmented-btn active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-subpane="run"
+              >
+                即時翻譯
+              </button>
+              <button
+                id="translateSubTabSaved"
+                class="segmented-btn"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-subpane="saved"
+              >
+                常用句庫 (<span id="savedSentencesCount">0</span>)
+              </button>
             </div>
           </div>
 
-          <div id="translateLoading" class="panel translate-loading" hidden>
-            <div class="spinner" aria-hidden="true"></div>
-            <span>DeepSeek 正在轉成地道泰文口語...</span>
-          </div>
+          <!-- Sub-pane 1: Live Translator -->
+          <div id="translateRunPane">
+            <div class="panel translate-input-panel">
+              <label class="sr-only" for="translateInput">輸入廣東話句子</label>
+              <textarea
+                id="translateInput"
+                rows="3"
+                placeholder="打一句廣東話，一次翻譯成「地道口語」同「正式／書面語」"
+                aria-label="輸入廣東話句子"
+              ></textarea>
 
-          <div id="translateResultCard" class="panel translate-result" hidden>
-            <div class="translate-result-top">
-              <span class="fc-badge">地道泰文口語</span>
-              <button id="copyTranslateThaiBtn" class="card-icon-btn copy-button" type="button" title="複製泰文" aria-label="複製翻譯泰文">
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M9 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm-3 6H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-              </button>
-            </div>
-
-            <button id="translateThaiOutputBtn" class="translate-thai-btn" type="button" lang="th" title="點按聽發音">
-              <span id="translateThaiText"></span>
-            </button>
-
-            <div class="translate-phonetics">
-              <p id="translateRomanization" class="phonetic-roman"></p>
-              <p id="translateCantoneseHint" class="phonetic-yue" hidden></p>
-            </div>
-
-            <div class="translate-audio-row">
-              <button id="translatePlayBtn" class="audio-pill-btn" type="button">
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7" />
-                </svg>
-                <span>AI 發音</span>
-              </button>
-              <button id="translateSlowBtn" class="audio-pill-btn subtle" type="button">0.75x 慢速</button>
-            </div>
-
-            <p id="translateNote" class="remark translate-note" hidden></p>
-
-            <div id="translateBreakdownSection" class="breakdown-section" hidden>
-              <div class="section-heading">
-                <h3>逐詞拆解（點按每個字可發音）</h3>
+              <div class="translate-examples" aria-label="例句快捷輸入">
+                <button class="chip example-chip" type="button" data-sample="唔該唔好加辣">唔該唔好加辣</button>
+                <button class="chip example-chip" type="button" data-sample="唔好意思我遲咗少少">唔好意思我遲咗少少</button>
+                <button class="chip example-chip" type="button" data-sample="可唔可以講慢少少？">可唔可以講慢少少？</button>
+                <button class="chip example-chip" type="button" data-sample="我想問下呢份文件點填？">我想問下呢份文件點填？</button>
               </div>
-              <div id="translateBreakdownList" class="breakdown-list"></div>
+
+              <div class="translate-input-actions">
+                <button id="clearTranslateBtn" class="mini-outline-btn" type="button">清除</button>
+                <button id="runTranslateBtn" class="primary-button compact-btn" type="button">翻譯（口語＋正式）</button>
+              </div>
+            </div>
+
+            <div id="translateLoading" class="panel translate-loading" hidden>
+              <div class="spinner" aria-hidden="true"></div>
+              <span>DeepSeek 正在生成地道口語及正式書面語...</span>
+            </div>
+
+            <div id="translateResultCard" class="panel translate-result" hidden>
+              <div class="translate-result-top">
+                <div class="segmented compact-segmented" role="group" aria-label="切換口語或正式書面語">
+                  <button id="registerSpokenBtn" class="segmented-btn active" type="button" data-register="spoken">
+                    地道口語
+                  </button>
+                  <button id="registerFormalBtn" class="segmented-btn" type="button" data-register="formal">
+                    正式／書面語
+                  </button>
+                </div>
+
+                <div class="translate-result-actions">
+                  <button id="saveSentenceBtn" class="save-sentence-btn" type="button" aria-label="儲存至常用句庫">
+                    <span class="save-star" aria-hidden="true">☆</span>
+                    <span class="save-label">儲存</span>
+                  </button>
+                  <button id="copyTranslateThaiBtn" class="card-icon-btn copy-button" type="button" title="複製泰文" aria-label="複製翻譯泰文">
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M9 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm-3 6H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <p id="translateRegisterDesc" class="register-desc">日常對話、街市、餐廳、朋友溝通適用</p>
+
+              <button id="translateThaiOutputBtn" class="translate-thai-btn" type="button" lang="th" title="點按聽發音">
+                <span id="translateThaiText"></span>
+              </button>
+
+              <div class="translate-phonetics">
+                <p id="translateRomanization" class="phonetic-roman"></p>
+                <p id="translateCantoneseHint" class="phonetic-yue" hidden></p>
+              </div>
+
+              <div class="translate-audio-row">
+                <button id="translatePlayBtn" class="audio-pill-btn" type="button">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7" />
+                  </svg>
+                  <span>AI 發音</span>
+                </button>
+                <button id="translateSlowBtn" class="audio-pill-btn subtle" type="button">0.75x 慢速</button>
+              </div>
+
+              <div id="translateCompareBox" class="compare-peek" hidden>
+                <div class="compare-peek-header">
+                  <span id="translateCompareLabel" class="compare-label">正式／書面語對照</span>
+                  <button id="translateCompareSwitchBtn" class="text-button" type="button">切換查看拆解 →</button>
+                </div>
+                <div class="compare-peek-body">
+                  <button id="translateComparePlayBtn" class="card-icon-btn speak-button" type="button" aria-label="播放對照語氣發音">
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7" />
+                    </svg>
+                    <span class="cache-dot" aria-hidden="true"></span>
+                  </button>
+                  <button id="translateCompareTextBtn" class="compare-text-btn" type="button" lang="th"></button>
+                </div>
+              </div>
+
+              <p id="translateNote" class="remark translate-note" hidden></p>
+
+              <div id="translateBreakdownSection" class="breakdown-section" hidden>
+                <div class="section-heading">
+                  <h3>逐詞拆解（點按每個字可發音）</h3>
+                </div>
+                <div id="translateBreakdownList" class="breakdown-list"></div>
+              </div>
+            </div>
+
+            <div id="translateHistorySection" class="translate-history-section" hidden>
+              <div class="section-heading">
+                <h2>最近翻譯（點按重看，按星號永久儲存）</h2>
+                <button id="clearTranslateHistoryBtn" class="text-button" type="button">清除</button>
+              </div>
+              <div id="translateHistoryList" class="translate-history-list"></div>
             </div>
           </div>
 
-          <div id="translateHistorySection" class="translate-history-section" hidden>
-            <div class="section-heading">
-              <h2>最近翻譯（已本機保存）</h2>
-              <button id="clearTranslateHistoryBtn" class="text-button" type="button">清除</button>
+          <!-- Sub-pane 2: Saved Sentences Bank -->
+          <div id="translateSavedPane" hidden>
+            <div id="savedSentenceSearchWrap" class="search-wrap compact-search" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="m21 21-4.35-4.35m2.35-5.15a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z" />
+              </svg>
+              <input
+                id="savedSentenceSearchInput"
+                type="search"
+                enterkeyhint="search"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="搜尋已儲存的廣東話、泰文口語或正式句"
+                aria-label="搜尋常用句庫"
+              />
+              <button
+                id="clearSavedSentenceSearch"
+                class="icon-button clear-button"
+                type="button"
+                aria-label="清除常用句搜尋"
+                hidden
+              >×</button>
             </div>
-            <div id="translateHistoryList" class="translate-history-list"></div>
+
+            <div id="savedSentenceMeta" class="result-meta" aria-live="polite"></div>
+            <div id="savedSentenceList" class="saved-sentence-list"></div>
+
+            <div id="emptySavedSentences" class="empty-state compact">
+              <div class="empty-icon small">句庫</div>
+              <h2>還未儲存常用句子</h2>
+              <p>翻譯好句子後按右上角「☆ 儲存」，就會永久保存口語同正式兩種講法，方便日後隨時翻查同聽發音。</p>
+              <button id="goToTranslateRunBtn" class="primary-button" type="button">前往即時翻譯</button>
+            </div>
+
+            <div id="emptySavedSentenceSearch" class="empty-state compact" hidden>
+              <div class="empty-icon small">ค้น</div>
+              <h2>找不到符合的常用句</h2>
+              <p>試試縮短關鍵字或清除搜尋。</p>
+            </div>
           </div>
         </section>
 
@@ -450,8 +551,8 @@
           <div id="deepseekSettingsCard" class="panel tts-card">
             <div class="panel-header">
               <div>
-                <h3>DeepSeek 口語翻譯</h3>
-                <p class="panel-subtitle">香港直連可用，將廣東話轉成地道泰文口語並附逐詞拆解與讀音提示</p>
+                <h3>DeepSeek 泰文翻譯</h3>
+                <p class="panel-subtitle">香港直連可用，一次輸出「地道口語」與「正式／書面語」及逐詞拆解</p>
               </div>
               <span id="deepseekStatusBadge" class="status-badge">未設定</span>
             </div>

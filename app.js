@@ -1,8 +1,9 @@
 const DB_NAME = "thai-pocket-dictionary";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const ENTRY_STORE = "entries";
 const META_STORE = "meta";
 const AUDIO_STORE = "audioCache";
+const SENTENCE_STORE = "savedSentences";
 const MAX_RESULTS = 100;
 
 const STORAGE_KEYS = {
@@ -62,6 +63,10 @@ const state = {
   },
   deepseekModels: Array.isArray(savedDeepseekModels) ? savedDeepseekModels : [],
   translateHistory: Array.isArray(savedTranslateHistory) ? savedTranslateHistory : [],
+  savedSentences: [],
+  savedSentenceIds: new Set(),
+  translateSubpane: "run", // 'run' | 'saved'
+  translateRegister: "spoken", // 'spoken' | 'formal'
   currentTranslation: null,
   cachedAudioKeys: new Set(),
   audioCacheCount: 0,
@@ -92,24 +97,46 @@ const elements = {
   clearRecent: document.querySelector("#clearRecent"),
 
   translateSetupBadge: document.querySelector("#translateSetupBadge"),
+  translateSubTabRun: document.querySelector("#translateSubTabRun"),
+  translateSubTabSaved: document.querySelector("#translateSubTabSaved"),
+  savedSentencesCount: document.querySelector("#savedSentencesCount"),
+  translateRunPane: document.querySelector("#translateRunPane"),
+  translateSavedPane: document.querySelector("#translateSavedPane"),
   translateInput: document.querySelector("#translateInput"),
   clearTranslateBtn: document.querySelector("#clearTranslateBtn"),
   runTranslateBtn: document.querySelector("#runTranslateBtn"),
   translateLoading: document.querySelector("#translateLoading"),
   translateResultCard: document.querySelector("#translateResultCard"),
+  registerSpokenBtn: document.querySelector("#registerSpokenBtn"),
+  registerFormalBtn: document.querySelector("#registerFormalBtn"),
+  saveSentenceBtn: document.querySelector("#saveSentenceBtn"),
   copyTranslateThaiBtn: document.querySelector("#copyTranslateThaiBtn"),
+  translateRegisterDesc: document.querySelector("#translateRegisterDesc"),
   translateThaiOutputBtn: document.querySelector("#translateThaiOutputBtn"),
   translateThaiText: document.querySelector("#translateThaiText"),
   translateRomanization: document.querySelector("#translateRomanization"),
   translateCantoneseHint: document.querySelector("#translateCantoneseHint"),
   translatePlayBtn: document.querySelector("#translatePlayBtn"),
   translateSlowBtn: document.querySelector("#translateSlowBtn"),
+  translateCompareBox: document.querySelector("#translateCompareBox"),
+  translateCompareLabel: document.querySelector("#translateCompareLabel"),
+  translateCompareSwitchBtn: document.querySelector("#translateCompareSwitchBtn"),
+  translateComparePlayBtn: document.querySelector("#translateComparePlayBtn"),
+  translateCompareTextBtn: document.querySelector("#translateCompareTextBtn"),
   translateNote: document.querySelector("#translateNote"),
   translateBreakdownSection: document.querySelector("#translateBreakdownSection"),
   translateBreakdownList: document.querySelector("#translateBreakdownList"),
   translateHistorySection: document.querySelector("#translateHistorySection"),
   translateHistoryList: document.querySelector("#translateHistoryList"),
   clearTranslateHistoryBtn: document.querySelector("#clearTranslateHistoryBtn"),
+  savedSentenceSearchWrap: document.querySelector("#savedSentenceSearchWrap"),
+  savedSentenceSearchInput: document.querySelector("#savedSentenceSearchInput"),
+  clearSavedSentenceSearch: document.querySelector("#clearSavedSentenceSearch"),
+  savedSentenceMeta: document.querySelector("#savedSentenceMeta"),
+  savedSentenceList: document.querySelector("#savedSentenceList"),
+  emptySavedSentences: document.querySelector("#emptySavedSentences"),
+  emptySavedSentenceSearch: document.querySelector("#emptySavedSentenceSearch"),
+  goToTranslateRunBtn: document.querySelector("#goToTranslateRunBtn"),
 
   favoriteCountBadge: document.querySelector("#favoriteCountBadge"),
   startFavoritesFlashcards: document.querySelector("#startFavoritesFlashcards"),
@@ -247,6 +274,9 @@ function openDatabase() {
         if (!db.objectStoreNames.contains(AUDIO_STORE)) {
           db.createObjectStore(AUDIO_STORE, { keyPath: "key" });
         }
+        if (!db.objectStoreNames.contains(SENTENCE_STORE)) {
+          db.createObjectStore(SENTENCE_STORE, { keyPath: "id" });
+        }
       };
 
       request.onsuccess = () => resolve(request.result);
@@ -254,6 +284,50 @@ function openDatabase() {
     });
   }
   return dbPromise;
+}
+
+async function loadSavedSentences() {
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([SENTENCE_STORE], "readonly");
+    const rows = await requestResult(transaction.objectStore(SENTENCE_STORE).getAll());
+    await transactionComplete(transaction);
+
+    const normalized = (rows || [])
+      .map(normalizeTranslationRecord)
+      .filter(Boolean)
+      .sort((a, b) => (b.savedAt || b.createdAt || 0) - (a.savedAt || a.createdAt || 0));
+
+    state.savedSentences = normalized;
+    state.savedSentenceIds = new Set(normalized.map((item) => item.id));
+  } catch {
+    state.savedSentences = [];
+    state.savedSentenceIds = new Set();
+  }
+}
+
+async function putSavedSentence(record) {
+  const normalized = normalizeTranslationRecord(record);
+  if (!normalized) return;
+  const toSave = { ...normalized, savedAt: Date.now() };
+
+  const db = await openDatabase();
+  const transaction = db.transaction([SENTENCE_STORE], "readwrite");
+  transaction.objectStore(SENTENCE_STORE).put(toSave);
+  await transactionComplete(transaction);
+
+  state.savedSentences = [toSave, ...state.savedSentences.filter((item) => item.id !== toSave.id)];
+  state.savedSentenceIds.add(toSave.id);
+}
+
+async function deleteSavedSentence(id) {
+  const db = await openDatabase();
+  const transaction = db.transaction([SENTENCE_STORE], "readwrite");
+  transaction.objectStore(SENTENCE_STORE).delete(id);
+  await transactionComplete(transaction);
+
+  state.savedSentences = state.savedSentences.filter((item) => item.id !== id);
+  state.savedSentenceIds.delete(id);
 }
 
 async function loadLibrary() {
@@ -1509,7 +1583,66 @@ function gradeFlashcard(known) {
   renderFlashcards({ autoPlayListen: fc.mode === "listen" });
 }
 
-/* ==================== DeepSeek Cantonese -> Spoken Thai Translator ==================== */
+/* ==================== DeepSeek Dual-Register (Spoken + Formal) Translator & Saved Sentences ==================== */
+
+function sentenceId(source) {
+  const input = normalize(source);
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `sent-${(hash >>> 0).toString(36)}`;
+}
+
+function normalizeRegisterBlock(block) {
+  if (!block || !block.thai) return null;
+  return {
+    thai: cleanTtsText(block.thai),
+    romanization: String(block.romanization ?? "").trim(),
+    cantoneseHint: String(block.cantoneseHint ?? "").trim(),
+    note: String(block.note ?? "").trim(),
+    breakdown: Array.isArray(block.breakdown)
+      ? block.breakdown
+          .filter((item) => item && item.thai)
+          .map((item) => ({
+            thai: cleanTtsText(item.thai),
+            romanization: String(item.romanization ?? "").trim(),
+            cantoneseHint: String(item.cantoneseHint ?? "").trim(),
+            meaning: String(item.meaning ?? "").trim(),
+          }))
+      : [],
+  };
+}
+
+function normalizeTranslationRecord(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const source = String(raw.source ?? "").trim();
+  if (!source) return null;
+
+  // Support both new dual-register records and legacy single-register history items
+  const spoken =
+    normalizeRegisterBlock(raw.spoken) ||
+    normalizeRegisterBlock({
+      thai: raw.thai,
+      romanization: raw.romanization,
+      cantoneseHint: raw.cantoneseHint,
+      note: raw.note,
+      breakdown: raw.breakdown,
+    });
+  const formal = normalizeRegisterBlock(raw.formal);
+
+  if (!spoken && !formal) return null;
+
+  return {
+    id: raw.id || sentenceId(source),
+    source,
+    spoken: spoken || formal,
+    formal,
+    createdAt: raw.createdAt || Date.now(),
+    savedAt: raw.savedAt || null,
+  };
+}
 
 function isDeepseekConfigured() {
   return Boolean(state.deepseek.apiKey.trim());
@@ -1629,23 +1762,36 @@ async function fetchDeepseekModels() {
   }
 }
 
-async function callDeepseekSpokenThai(cantoneseText, signal) {
+async function callDeepseekDualThai(cantoneseText, signal) {
   const apiKey = state.deepseek.apiKey.trim();
   const modelId = state.deepseek.modelId || DEFAULT_DEEPSEEK.modelId;
   const endpoint = getDeepseekEndpoint("chat/completions");
 
   const systemPrompt = [
-    "你是一位精通香港廣東話與曼谷地道泰文口語（ภาษาพูด）的雙語老師。",
-    "請將使用者輸入的香港廣東話句子，翻譯成泰國人日常真正會講的地道口語泰文（不要生硬書面語）。",
+    "你是一位精通香港廣東話與泰文（涵蓋日常口語 ภาษาพูด 及職場／正式／書面／考試用語 ภาษาทางการ）的雙語老師。",
+    "請將使用者輸入的香港廣東話句子，同時翻譯成兩種泰文形式：",
+    "1. spoken（地道口語 ภาษาพูด）：曼谷當地人日常溝通、餐廳、朋友間真正會講的自然口語。",
+    "2. formal（正式／書面語 ภาษาทางการ / ภาษาเขียน）：職場、會議、對上司或客戶、正式場合、公告或泰文考試時適合使用的禮貌標準語／書面語。",
     "請嚴格只輸出一個有效的 JSON 物件，不要加任何解釋文字或 markdown 標記，JSON 格式必須如下：",
     "{",
-    '  "thai": "純泰文口語句子（不要夾雜括號、羅馬拼音或中文，方便直接朗讀）",',
-    '  "romanization": "清晰易讀的泰文羅馬拼音（音節用空白或連字號分開，例如 mai sai phrik na khrap）",',
-    '  "cantoneseHint": "香港廣東話近似諧音提示，幫用家快速上口",',
-    '  "note": "一句簡短香港廣東話用法貼士（例如提提男講 ครับ／女講 ค่ะ，或地道省略用法）",',
-    '  "breakdown": [',
-    '    { "thai": "單個泰文詞", "romanization": "拼音", "cantoneseHint": "廣東話諧音", "meaning": "簡短廣東話意思" }',
-    "  ]",
+    '  "spoken": {',
+    '    "thai": "純泰文口語句子（不要夾雜括號、羅馬拼音或中文，方便直接朗讀）",',
+    '    "romanization": "清晰易讀的泰文羅馬拼音（音節用空白或連字號分開）",',
+    '    "cantoneseHint": "香港廣東話近似諧音提示",',
+    '    "note": "一句簡短香港廣東話口語用法貼士（例如男講 ครับ／女講 ค่ะ 或口語省略）",',
+    '    "breakdown": [',
+    '      { "thai": "單個泰文詞", "romanization": "拼音", "cantoneseHint": "廣東話諧音", "meaning": "簡短廣東話意思" }',
+    "    ]",
+    "  },",
+    '  "formal": {',
+    '    "thai": "純泰文正式／書面語句子（不要夾雜括號、羅馬拼音或中文，方便直接朗讀）",',
+    '    "romanization": "清晰易讀的泰文羅馬拼音",',
+    '    "cantoneseHint": "香港廣東話近似諧音提示",',
+    '    "note": "一句簡短香港廣東話貼士，指出正式／職場／考試用語同口語嘅主要分別",',
+    '    "breakdown": [',
+    '      { "thai": "單個泰文詞", "romanization": "拼音", "cantoneseHint": "廣東話諧音", "meaning": "簡短廣東話意思" }',
+    "    ]",
+    "  }",
     "}",
   ].join("\n");
 
@@ -1653,10 +1799,10 @@ async function callDeepseekSpokenThai(cantoneseText, signal) {
     model: modelId,
     messages: [
       { role: "system", content: systemPrompt },
-      { role: "user", content: `請將以下廣東話轉成地道泰文口語並以 JSON 回覆：\n${cantoneseText}` },
+      { role: "user", content: `請將以下廣東話同時翻譯成「地道口語」及「正式／書面語」並以 JSON 回覆：\n${cantoneseText}` },
     ],
     response_format: { type: "json_object" },
-    max_tokens: 1024,
+    max_tokens: 1800,
   };
 
   // Disable thinking mode on official DeepSeek V4 models so translation responds instantly
@@ -1721,57 +1867,96 @@ async function callDeepseekSpokenThai(cantoneseText, signal) {
     throw new Error("翻譯格式解析失敗，請再試一次");
   }
 
-  if (!parsed?.thai) {
+  const normalized = normalizeTranslationRecord({
+    ...parsed,
+    source: cantoneseText,
+    createdAt: Date.now(),
+  });
+  if (!normalized) {
     throw new Error("翻譯結果缺少泰文內容，請再試一次");
   }
-
-  return {
-    source: cantoneseText,
-    thai: cleanTtsText(parsed.thai),
-    romanization: String(parsed.romanization ?? "").trim(),
-    cantoneseHint: String(parsed.cantoneseHint ?? "").trim(),
-    note: String(parsed.note ?? "").trim(),
-    breakdown: Array.isArray(parsed.breakdown)
-      ? parsed.breakdown
-          .filter((item) => item && item.thai)
-          .map((item) => ({
-            thai: cleanTtsText(item.thai),
-            romanization: String(item.romanization ?? "").trim(),
-            cantoneseHint: String(item.cantoneseHint ?? "").trim(),
-            meaning: String(item.meaning ?? "").trim(),
-          }))
-      : [],
-    createdAt: Date.now(),
-  };
+  return normalized;
 }
 
-function renderTranslationResult(result) {
+function getActiveRegisterData(record = state.currentTranslation, register = state.translateRegister) {
+  if (!record) return null;
+  if (register === "formal" && record.formal) return record.formal;
+  return record.spoken || record.formal || null;
+}
+
+function updateSaveSentenceButtonUI() {
+  const current = state.currentTranslation;
+  const isSaved = Boolean(current && state.savedSentenceIds.has(current.id));
+  elements.saveSentenceBtn.classList.toggle("saved", isSaved);
+  elements.saveSentenceBtn.querySelector(".save-star").textContent = isSaved ? "★" : "☆";
+  elements.saveSentenceBtn.querySelector(".save-label").textContent = isSaved ? "已儲存" : "儲存";
+  elements.saveSentenceBtn.setAttribute("aria-label", isSaved ? "從常用句庫移除" : "儲存至常用句庫");
+}
+
+function renderTranslationResult(rawResult, preferredRegister = null) {
+  const result = normalizeTranslationRecord(rawResult);
   state.currentTranslation = result;
   if (!result) {
     elements.translateResultCard.hidden = true;
     return;
   }
 
-  elements.translateResultCard.hidden = false;
-  elements.translateThaiText.textContent = result.thai;
-  elements.translateRomanization.textContent = result.romanization || "";
-  elements.translateRomanization.hidden = !result.romanization;
+  if (preferredRegister === "spoken" || preferredRegister === "formal") {
+    state.translateRegister = preferredRegister;
+  }
+  if (state.translateRegister === "formal" && !result.formal) {
+    state.translateRegister = "spoken";
+  }
 
-  if (result.cantoneseHint) {
+  const register = state.translateRegister;
+  const active = getActiveRegisterData(result, register);
+  const otherRegister = register === "spoken" ? "formal" : "spoken";
+  const other = otherRegister === "formal" ? result.formal : result.spoken;
+
+  elements.translateResultCard.hidden = false;
+  elements.registerSpokenBtn.classList.toggle("active", register === "spoken");
+  elements.registerFormalBtn.classList.toggle("active", register === "formal");
+  elements.registerFormalBtn.disabled = !result.formal;
+
+  elements.translateRegisterDesc.textContent =
+    register === "formal"
+      ? "職場、會議、正式場合、考試及書面適用（ภาษาทางการ）"
+      : "日常對話、街市、餐廳、朋友溝通適用（ภาษาพูด）";
+
+  updateSaveSentenceButtonUI();
+
+  elements.translateThaiText.textContent = active.thai;
+  elements.translateRomanization.textContent = active.romanization || "";
+  elements.translateRomanization.hidden = !active.romanization;
+
+  if (active.cantoneseHint) {
     elements.translateCantoneseHint.hidden = false;
-    elements.translateCantoneseHint.textContent = `廣東話近似讀音：${result.cantoneseHint}`;
+    elements.translateCantoneseHint.textContent = `廣東話近似讀音：${active.cantoneseHint}`;
   } else {
     elements.translateCantoneseHint.hidden = true;
   }
 
-  if (result.note) {
+  // Side-by-side comparison peek of the other register
+  if (other && other.thai) {
+    elements.translateCompareBox.hidden = false;
+    elements.translateCompareLabel.textContent =
+      otherRegister === "formal" ? "正式／書面語對照" : "地道口語對照";
+    elements.translateCompareTextBtn.textContent = other.thai;
+    elements.translateComparePlayBtn.dataset.ttsText = cleanTtsText(other.thai);
+    elements.translateComparePlayBtn.classList.toggle("cached", hasCachedAudioForText(other.thai));
+  } else {
+    elements.translateCompareBox.hidden = true;
+  }
+
+  if (active.note) {
     elements.translateNote.hidden = false;
-    elements.translateNote.textContent = `口語小貼士：${result.note}`;
+    elements.translateNote.textContent =
+      register === "formal" ? `正式用法貼士：${active.note}` : `口語小貼士：${active.note}`;
   } else {
     elements.translateNote.hidden = true;
   }
 
-  const items = Array.isArray(result.breakdown) ? result.breakdown : [];
+  const items = Array.isArray(active.breakdown) ? active.breakdown : [];
   elements.translateBreakdownList.replaceChildren();
   elements.translateBreakdownSection.hidden = items.length === 0;
 
@@ -1831,23 +2016,50 @@ function renderTranslationResult(result) {
   }
 }
 
+async function toggleSaveSentence(record) {
+  const normalized = normalizeTranslationRecord(record);
+  if (!normalized) return;
+
+  try {
+    if (state.savedSentenceIds.has(normalized.id)) {
+      await deleteSavedSentence(normalized.id);
+      showToast("已從常用句庫移除");
+    } else {
+      await putSavedSentence(normalized);
+      showToast("已儲存至常用句庫");
+    }
+    updateSaveSentenceButtonUI();
+    renderTranslateHistory();
+    renderSavedSentences();
+  } catch {
+    showToast("儲存常用句失敗，請稍後再試");
+  }
+}
+
 function saveTranslationToHistory(result) {
-  const key = normalize(result.source);
+  const normalized = normalizeTranslationRecord(result);
+  if (!normalized) return;
+  const key = normalize(normalized.source);
   state.translateHistory = [
-    result,
-    ...state.translateHistory.filter((item) => normalize(item.source) !== key),
+    normalized,
+    ...state.translateHistory
+      .map(normalizeTranslationRecord)
+      .filter((item) => item && normalize(item.source) !== key),
   ].slice(0, 15);
   saveJson(STORAGE_KEYS.translateHistory, state.translateHistory);
   renderTranslateHistory();
 }
 
 function renderTranslateHistory() {
-  const list = state.translateHistory;
+  const list = state.translateHistory.map(normalizeTranslationRecord).filter(Boolean);
   elements.translateHistorySection.hidden = list.length === 0;
   elements.translateHistoryList.replaceChildren();
 
   const fragment = document.createDocumentFragment();
   list.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "history-card-row";
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "history-card";
@@ -1856,20 +2068,243 @@ function renderTranslateHistory() {
     src.className = "history-source";
     src.textContent = item.source;
 
-    const thai = document.createElement("span");
-    thai.className = "history-thai";
-    thai.lang = "th";
-    thai.textContent = item.thai;
+    const spokenLine = document.createElement("span");
+    spokenLine.className = "history-thai";
+    spokenLine.lang = "th";
+    spokenLine.textContent = item.spoken?.thai || "";
 
-    btn.append(src, thai);
+    btn.append(src, spokenLine);
+
+    if (item.formal?.thai) {
+      const formalLine = document.createElement("span");
+      formalLine.className = "history-thai-formal";
+      formalLine.lang = "th";
+      formalLine.textContent = `正式：${item.formal.thai}`;
+      btn.append(formalLine);
+    }
+
     btn.addEventListener("click", () => {
       elements.translateInput.value = item.source;
-      renderTranslationResult(item);
+      renderTranslationResult(item, "spoken");
       elements.translateResultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
-    fragment.append(btn);
+
+    const starBtn = document.createElement("button");
+    const isSaved = state.savedSentenceIds.has(item.id);
+    starBtn.type = "button";
+    starBtn.className = `favorite-button history-star-btn${isSaved ? " saved" : ""}`;
+    starBtn.textContent = isSaved ? "★" : "☆";
+    starBtn.setAttribute("aria-label", isSaved ? "從常用句庫移除" : "儲存至常用句庫");
+    starBtn.title = isSaved ? "已儲存於常用句庫" : "儲存至常用句庫";
+    starBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleSaveSentence(item);
+    });
+
+    row.append(btn, starBtn);
+    fragment.append(row);
   });
   elements.translateHistoryList.append(fragment);
+}
+
+function switchTranslateSubpane(pane) {
+  state.translateSubpane = pane === "saved" ? "saved" : "run";
+  const isSavedPane = state.translateSubpane === "saved";
+
+  elements.translateSubTabRun.classList.toggle("active", !isSavedPane);
+  elements.translateSubTabRun.setAttribute("aria-selected", String(!isSavedPane));
+  elements.translateSubTabSaved.classList.toggle("active", isSavedPane);
+  elements.translateSubTabSaved.setAttribute("aria-selected", String(isSavedPane));
+
+  elements.translateRunPane.hidden = isSavedPane;
+  elements.translateSavedPane.hidden = !isSavedPane;
+
+  if (isSavedPane) {
+    renderSavedSentences();
+  }
+}
+
+function createSavedRegisterRow(labelText, badgeClass, block, query) {
+  const wrap = document.createElement("div");
+  wrap.className = "saved-register-row";
+
+  const top = document.createElement("div");
+  top.className = "saved-register-top";
+
+  const badge = document.createElement("span");
+  badge.className = `register-pill ${badgeClass}`;
+  badge.textContent = labelText;
+
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+
+  const speakBtn = document.createElement("button");
+  const isCached = hasCachedAudioForText(block.thai);
+  speakBtn.type = "button";
+  speakBtn.className = `card-icon-btn speak-button${isCached ? " cached" : ""}`;
+  speakBtn.dataset.ttsText = cleanTtsText(block.thai);
+  speakBtn.title = isCached ? "播放發音（已離線快取）" : "播放發音";
+  speakBtn.setAttribute("aria-label", `播放${labelText}發音`);
+  speakBtn.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7"/></svg><span class="cache-dot" aria-hidden="true"></span>';
+
+  const slowBtn = document.createElement("button");
+  slowBtn.type = "button";
+  slowBtn.className = "card-icon-btn slow-button";
+  slowBtn.textContent = "慢";
+  slowBtn.title = "0.75x 慢速播放";
+  slowBtn.setAttribute("aria-label", `慢速播放${labelText}`);
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "card-icon-btn copy-button";
+  copyBtn.title = "複製泰文";
+  copyBtn.setAttribute("aria-label", `複製${labelText}`);
+  copyBtn.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm-3 6H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+
+  actions.append(speakBtn, slowBtn, copyBtn);
+  top.append(badge, actions);
+
+  const thaiBtn = document.createElement("button");
+  thaiBtn.type = "button";
+  thaiBtn.className = "saved-thai-btn";
+  thaiBtn.lang = "th";
+  thaiBtn.title = "點按聽發音";
+  appendHighlightedText(thaiBtn, block.thai, query);
+
+  speakBtn.addEventListener("click", () => speakThai(block.thai, { rate: 1.0, triggerBtn: speakBtn }));
+  thaiBtn.addEventListener("click", () => speakThai(block.thai, { rate: 1.0, triggerBtn: speakBtn }));
+  slowBtn.addEventListener("click", () => speakThai(block.thai, { rate: 0.75, triggerBtn: slowBtn }));
+  copyBtn.addEventListener("click", () => copyThaiWord(block.thai));
+
+  wrap.append(top, thaiBtn);
+
+  const phoneticParts = [block.romanization, block.cantoneseHint ? `約讀：${block.cantoneseHint}` : ""].filter(Boolean);
+  if (phoneticParts.length > 0) {
+    const phonetic = document.createElement("p");
+    phonetic.className = "saved-phonetic";
+    phonetic.textContent = phoneticParts.join(" · ");
+    wrap.append(phonetic);
+  }
+
+  return wrap;
+}
+
+function filterSavedSentences(list, query) {
+  const normalizedQuery = normalize(query);
+  if (!normalizedQuery) return list;
+  const terms = normalizedQuery.split(" ");
+  const strippedQuery = stripThaiTones(normalizedQuery);
+  const strippedTerms = strippedQuery.split(" ");
+  const hasThai = /[\u0e00-\u0e7f]/.test(normalizedQuery);
+
+  return list.filter((item) => {
+    const hay = normalize(
+      [
+        item.source,
+        item.spoken?.thai,
+        item.spoken?.romanization,
+        item.spoken?.cantoneseHint,
+        item.formal?.thai,
+        item.formal?.romanization,
+        item.formal?.cantoneseHint,
+      ].join(" "),
+    );
+    if (terms.every((t) => hay.includes(t))) return true;
+    if (hasThai && strippedQuery) {
+      const noToneHay = stripThaiTones(hay);
+      return strippedTerms.every((t) => noToneHay.includes(t));
+    }
+    return false;
+  });
+}
+
+function renderSavedSentences() {
+  const all = state.savedSentences;
+  const query = elements.savedSentenceSearchInput.value;
+  const hasSaved = all.length > 0;
+
+  elements.savedSentencesCount.textContent = String(all.length);
+  elements.savedSentenceSearchWrap.hidden = !hasSaved;
+  elements.clearSavedSentenceSearch.hidden = !query;
+  elements.savedSentenceList.replaceChildren();
+
+  if (!hasSaved) {
+    elements.savedSentenceMeta.textContent = "";
+    elements.emptySavedSentences.hidden = false;
+    elements.emptySavedSentenceSearch.hidden = true;
+    return;
+  }
+
+  elements.emptySavedSentences.hidden = true;
+  const trimmed = query.trim();
+  const visible = trimmed ? filterSavedSentences(all, trimmed) : all;
+
+  elements.savedSentenceMeta.textContent = trimmed
+    ? `常用句庫找到 ${visible.length} / ${all.length} 句`
+    : `共儲存 ${all.length} 句常用泰文（口語＋正式）`;
+
+  if (visible.length === 0) {
+    elements.emptySavedSentenceSearch.hidden = false;
+    return;
+  }
+
+  elements.emptySavedSentenceSearch.hidden = true;
+  const fragment = document.createDocumentFragment();
+
+  visible.forEach((item) => {
+    const card = document.createElement("article");
+    card.className = "panel saved-sentence-card";
+
+    const header = document.createElement("div");
+    header.className = "saved-sentence-header";
+
+    const sourceEl = document.createElement("h3");
+    sourceEl.className = "saved-source-title";
+    appendHighlightedText(sourceEl, item.source, trimmed);
+
+    const headerActions = document.createElement("div");
+    headerActions.className = "saved-header-actions";
+
+    const inspectBtn = document.createElement("button");
+    inspectBtn.type = "button";
+    inspectBtn.className = "text-button";
+    inspectBtn.textContent = "看拆解";
+    inspectBtn.addEventListener("click", () => {
+      elements.translateInput.value = item.source;
+      renderTranslationResult(item, "spoken");
+      switchTranslateSubpane("run");
+      elements.translateResultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "favorite-button saved";
+    removeBtn.textContent = "★";
+    removeBtn.title = "從常用句庫移除";
+    removeBtn.setAttribute("aria-label", `移除 ${item.source}`);
+    removeBtn.addEventListener("click", () => toggleSaveSentence(item));
+
+    headerActions.append(inspectBtn, removeBtn);
+    header.append(sourceEl, headerActions);
+    card.append(header);
+
+    const registersWrap = document.createElement("div");
+    registersWrap.className = "saved-registers";
+
+    if (item.spoken) {
+      registersWrap.append(createSavedRegisterRow("口語", "spoken", item.spoken, trimmed));
+    }
+    if (item.formal) {
+      registersWrap.append(createSavedRegisterRow("正式", "formal", item.formal, trimmed));
+    }
+
+    card.append(registersWrap);
+    fragment.append(card);
+  });
+
+  elements.savedSentenceList.append(fragment);
 }
 
 async function runCantoneseTranslation() {
@@ -1880,9 +2315,11 @@ async function runCantoneseTranslation() {
     return;
   }
 
-  // If offline, check local history for an exact match
+  // If offline, check saved sentences or local history for an exact match
   if (!navigator.onLine) {
-    const cached = state.translateHistory.find((item) => normalize(item.source) === normalize(source));
+    const cached =
+      state.savedSentences.find((item) => normalize(item.source) === normalize(source)) ||
+      state.translateHistory.map(normalizeTranslationRecord).find((item) => item && normalize(item.source) === normalize(source));
     if (cached) {
       renderTranslationResult(cached);
       showToast("離線模式：已載入本機翻譯紀錄");
@@ -1909,10 +2346,15 @@ async function runCantoneseTranslation() {
   elements.translateLoading.hidden = false;
 
   try {
-    const result = await callDeepseekSpokenThai(source, controller.signal);
+    const result = await callDeepseekDualThai(source, controller.signal);
     if (controller.signal.aborted) return;
-    renderTranslationResult(result);
+    renderTranslationResult(result, "spoken");
     saveTranslationToHistory(result);
+    // If this sentence was already saved in the sentence bank, update it with the latest dual-register version
+    if (state.savedSentenceIds.has(result.id)) {
+      await putSavedSentence(result);
+      renderSavedSentences();
+    }
   } catch (error) {
     if (controller.signal.aborted) return;
     showToast(error instanceof Error ? error.message : "翻譯失敗，請稍後再試");
@@ -1922,7 +2364,7 @@ async function runCantoneseTranslation() {
     }
     elements.translateLoading.hidden = true;
     elements.runTranslateBtn.disabled = false;
-    elements.runTranslateBtn.textContent = "翻譯成泰文口語";
+    elements.runTranslateBtn.textContent = "翻譯（口語＋正式）";
   }
 }
 
@@ -1937,8 +2379,9 @@ async function testDeepseekTranslation() {
   elements.testDeepseekBtn.disabled = true;
   elements.testDeepseekBtn.textContent = "測試中...";
   try {
-    const result = await callDeepseekSpokenThai("唔該唔好加辣");
-    showToast(`測試成功：${result.thai}`);
+    const result = await callDeepseekDualThai("唔該唔好加辣");
+    const formalPreview = result.formal?.thai ? `｜正式：${result.formal.thai}` : "";
+    showToast(`測試成功！口語：${result.spoken.thai}${formalPreview}`);
   } catch (error) {
     showToast(error instanceof Error ? error.message : "測試翻譯失敗");
   } finally {
@@ -2074,6 +2517,7 @@ function switchView(viewId) {
   if (viewId === "translateView") {
     syncDeepseekSettingsUI();
     renderTranslateHistory();
+    renderSavedSentences();
   }
   if (viewId === "favoritesView") renderFavorites();
   if (viewId === "libraryView") updateLibraryDetails();
@@ -2278,8 +2722,15 @@ function bindEvents() {
     showToast("已清除本機音訊快取");
   });
 
-  // Translate view (Cantonese -> Spoken Thai)
+  // Translate view (Cantonese -> Spoken & Formal Thai + Saved Sentences)
   elements.translateSetupBadge.addEventListener("click", openDeepseekSettings);
+  elements.translateSubTabRun.addEventListener("click", () => switchTranslateSubpane("run"));
+  elements.translateSubTabSaved.addEventListener("click", () => switchTranslateSubpane("saved"));
+  elements.goToTranslateRunBtn.addEventListener("click", () => {
+    switchTranslateSubpane("run");
+    elements.translateInput.focus();
+  });
+
   document.querySelectorAll(".example-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       elements.translateInput.value = chip.dataset.sample || "";
@@ -2300,30 +2751,74 @@ function bindEvents() {
     elements.translateInput.value = "";
     elements.translateInput.focus();
   });
+
+  elements.registerSpokenBtn.addEventListener("click", () => {
+    if (state.currentTranslation) renderTranslationResult(state.currentTranslation, "spoken");
+  });
+  elements.registerFormalBtn.addEventListener("click", () => {
+    if (state.currentTranslation?.formal) {
+      renderTranslationResult(state.currentTranslation, "formal");
+    } else {
+      showToast("呢條舊紀錄只有口語版，重新按「翻譯」就會同時生成正式版");
+    }
+  });
+  elements.saveSentenceBtn.addEventListener("click", () => {
+    if (state.currentTranslation) toggleSaveSentence(state.currentTranslation);
+  });
   elements.copyTranslateThaiBtn.addEventListener("click", () => {
-    if (state.currentTranslation?.thai) copyThaiWord(state.currentTranslation.thai);
+    const active = getActiveRegisterData();
+    if (active?.thai) copyThaiWord(active.thai);
   });
   elements.translateThaiOutputBtn.addEventListener("click", () => {
-    if (state.currentTranslation?.thai) {
-      speakThai(state.currentTranslation.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
+    const active = getActiveRegisterData();
+    if (active?.thai) {
+      speakThai(active.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
     }
   });
   elements.translatePlayBtn.addEventListener("click", () => {
-    if (state.currentTranslation?.thai) {
-      speakThai(state.currentTranslation.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
+    const active = getActiveRegisterData();
+    if (active?.thai) {
+      speakThai(active.thai, { rate: 1.0, triggerBtn: elements.translatePlayBtn });
     }
   });
   elements.translateSlowBtn.addEventListener("click", () => {
-    if (state.currentTranslation?.thai) {
-      speakThai(state.currentTranslation.thai, { rate: 0.75, triggerBtn: elements.translateSlowBtn });
+    const active = getActiveRegisterData();
+    if (active?.thai) {
+      speakThai(active.thai, { rate: 0.75, triggerBtn: elements.translateSlowBtn });
     }
   });
+
+  const switchToOtherRegister = () => {
+    if (!state.currentTranslation) return;
+    const next = state.translateRegister === "spoken" ? "formal" : "spoken";
+    renderTranslationResult(state.currentTranslation, next);
+  };
+  elements.translateCompareSwitchBtn.addEventListener("click", switchToOtherRegister);
+  elements.translateCompareTextBtn.addEventListener("click", switchToOtherRegister);
+  elements.translateComparePlayBtn.addEventListener("click", () => {
+    const otherRegister = state.translateRegister === "spoken" ? "formal" : "spoken";
+    const other = getActiveRegisterData(state.currentTranslation, otherRegister);
+    if (other?.thai) {
+      speakThai(other.thai, { rate: 1.0, triggerBtn: elements.translateComparePlayBtn });
+    }
+  });
+
   elements.clearTranslateHistoryBtn.addEventListener("click", () => {
-    if (!window.confirm("確定要清除全部最近翻譯紀錄？")) return;
+    if (!window.confirm("確定要清除全部最近翻譯紀錄？（已儲存於「常用句庫」的句子不會受影響）")) return;
     state.translateHistory = [];
     saveJson(STORAGE_KEYS.translateHistory, []);
     renderTranslateHistory();
-    showToast("已清除翻譯紀錄");
+    showToast("已清除最近翻譯紀錄");
+  });
+
+  elements.savedSentenceSearchInput.addEventListener("input", () => {
+    elements.clearSavedSentenceSearch.hidden = !elements.savedSentenceSearchInput.value;
+    renderSavedSentences();
+  });
+  elements.clearSavedSentenceSearch.addEventListener("click", () => {
+    elements.savedSentenceSearchInput.value = "";
+    renderSavedSentences();
+    elements.savedSentenceSearchInput.focus();
   });
 
   // DeepSeek API settings
@@ -2391,6 +2886,7 @@ async function initialize() {
   await registerServiceWorker();
   try {
     await loadLibrary();
+    await loadSavedSentences();
     await refreshAudioCacheIndex();
   } catch {
     showDialog("無法讀取詞庫", "瀏覽器未能開啟本機儲存空間，請確認沒有使用無痕模式。", false);
@@ -2399,6 +2895,7 @@ async function initialize() {
   renderSearch();
   renderFavorites();
   renderTranslateHistory();
+  renderSavedSentences();
   buildFlashcardSession({ shuffle: true });
 }
 

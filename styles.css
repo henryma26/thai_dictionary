@@ -217,7 +217,8 @@ main {
 }
 
 #searchInput,
-#favoriteSearchInput {
+#favoriteSearchInput,
+#savedSentenceSearchInput {
   width: 100%;
   min-height: 56px;
   padding: 0 44px 0 12px;
@@ -228,13 +229,22 @@ main {
   font-size: 1.02rem;
 }
 
-#favoriteSearchInput {
+#favoriteSearchInput,
+#savedSentenceSearchInput {
   min-height: 48px;
   font-size: 0.95rem;
 }
 
+#searchInput::-webkit-search-cancel-button,
+#favoriteSearchInput::-webkit-search-cancel-button,
+#savedSentenceSearchInput::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 #searchInput::placeholder,
-#favoriteSearchInput::placeholder {
+#favoriteSearchInput::placeholder,
+#savedSentenceSearchInput::placeholder {
   color: #81908e;
 }
 
@@ -1571,6 +1581,117 @@ dd {
   line-height: 1.4;
 }
 
+.translate-subnav {
+  margin-bottom: 12px;
+}
+
+.full-segmented {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr 1fr;
+}
+
+.full-segmented .segmented-btn {
+  padding: 8px 12px;
+  font-size: 0.84rem;
+}
+
+.translate-result-top {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.translate-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.save-sentence-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-subtle);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.save-sentence-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.save-sentence-btn.saved {
+  border-color: rgba(230, 162, 60, 0.55);
+  color: #a6680c;
+  background: rgba(230, 162, 60, 0.16);
+}
+
+.save-sentence-btn .save-star {
+  font-size: 0.96rem;
+  line-height: 1;
+}
+
+.register-desc {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.compare-peek {
+  margin-top: 14px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-subtle);
+}
+
+.compare-peek-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.compare-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.compare-peek-body {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.compare-text-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.compare-text-btn:hover {
+  color: var(--thai-color);
+}
+
 .translate-history-section {
   margin-top: 18px;
 }
@@ -1580,21 +1701,32 @@ dd {
   gap: 8px;
 }
 
-.history-card {
-  display: grid;
-  gap: 3px;
-  width: 100%;
-  padding: 12px 14px;
+.history-card-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 10px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--surface-elevated);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms ease, transform 120ms ease;
+  transition: border-color 140ms ease;
 }
 
-.history-card:hover {
+.history-card-row:hover {
   border-color: var(--primary);
+}
+
+.history-card {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
 .history-source {
@@ -1604,9 +1736,123 @@ dd {
 
 .history-thai {
   color: var(--thai-color);
-  font-size: 1.04rem;
+  font-size: 1.02rem;
   font-weight: 700;
   line-height: 1.35;
+}
+
+.history-thai-formal {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.history-star-btn {
+  flex: 0 0 auto;
+}
+
+/* ==================== Saved Sentences Bank ==================== */
+
+.saved-sentence-list {
+  display: grid;
+  gap: 12px;
+}
+
+.saved-sentence-card {
+  margin-bottom: 0;
+  padding: 16px;
+}
+
+.saved-sentence-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.saved-source-title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.saved-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.saved-registers {
+  display: grid;
+  gap: 10px;
+}
+
+.saved-register-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-subtle);
+}
+
+.saved-register-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.register-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.register-pill.spoken {
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+}
+
+.register-pill.formal {
+  color: #9e630c;
+  background: rgba(230, 162, 60, 0.2);
+}
+
+.saved-thai-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--thai-color);
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.saved-thai-btn:hover {
+  text-decoration: underline;
+  text-decoration-color: rgba(15, 118, 110, 0.35);
+  text-underline-offset: 3px;
+}
+
+.saved-phonetic {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.45;
 }
 
 /* ==================== Bottom Navigation ==================== */
@@ -1798,7 +2044,9 @@ dialog::backdrop {
     color: #102521;
   }
 
-  :root:not([data-theme="light"]) .grade-btn.again {
+  :root:not([data-theme="light"]) .grade-btn.again,
+  :root:not([data-theme="light"]) .save-sentence-btn.saved,
+  :root:not([data-theme="light"]) .register-pill.formal {
     color: #f3c16c;
     background: rgba(230, 162, 60, 0.16);
   }
@@ -1863,7 +2111,9 @@ dialog::backdrop {
   color: #102521;
 }
 
-:root[data-theme="dark"] .grade-btn.again {
+:root[data-theme="dark"] .grade-btn.again,
+:root[data-theme="dark"] .save-sentence-btn.saved,
+:root[data-theme="dark"] .register-pill.formal {
   color: #f3c16c;
   background: rgba(230, 162, 60, 0.16);
 }

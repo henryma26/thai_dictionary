@@ -1,4 +1,4 @@
-const CACHE_NAME = "thai-pocket-dictionary-v4";
+const CACHE_NAME = "thai-pocket-dictionary-v5";
 const APP_SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
