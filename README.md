@@ -9,18 +9,18 @@
   - 點按泰文字或喇叭按鈕即播發音，並支援 `0.75x` 慢速播放（不額外扣額度）
   - **IndexedDB 本機音訊快取**：聽過的字自動存於本機，重複播放零消耗且支援離線播放，亦可一鍵預載全部收藏發音
   - 未設定 API Key 或離線未快取時自動降級至系統泰文語音（可於設定開關）
-- **廣東話轉泰文口語翻譯**（Google Gemini API，預設 `gemini-3.5-flash-lite`，支援切換 `gemini-3.8-flash` 等模型）
+- **廣東話轉泰文口語翻譯**（DeepSeek API，香港直連可用，預設 `deepseek-flash`，亦相容 OpenRouter 等 OpenAI 格式端點）
   - 輸入香港廣東話自動轉成地道泰文口語，附羅馬拼音、廣東話近似讀音、用法小貼士及**逐詞拆解**
   - 整句及拆解後的每個泰文字均可一按播放 ElevenLabs AI 發音（含 `0.75x` 慢速與離線快取），並自動保存最近翻譯紀錄
 - **收藏頁內搜尋**：於收藏清單內即時篩選詞彙
 - **閃卡溫習模式**：支援「收藏詞彙／全部詞庫」及「睇字估意思／聽聲估意思」雙模式，搭配 AI 發音、隨機洗牌與未熟記重溫
 - 一按複製泰文、CSV 更新保留收藏、深淺色主題手動切換及 Android / 桌面 PWA 安裝
 
-## 設定 ElevenLabs AI 發音與 Gemini 口語翻譯
+## 設定 ElevenLabs AI 發音與 DeepSeek 口語翻譯
 
 1. 開啟「詞庫」分頁：
    - **ElevenLabs AI 發音**：貼上你的 ElevenLabs API Key、載入聲音或貼上 Voice ID，按「儲存設定」及「測試發音」。
-   - **Google Gemini 口語翻譯**：貼上於 Google AI Studio 建立的 Gemini API Key（只保存在本機瀏覽器），按「儲存設定」及「測試翻譯」。
+   - **DeepSeek 口語翻譯**：貼上於 `platform.deepseek.com` 建立的 DeepSeek API Key（只保存在本機瀏覽器），按「儲存設定」及「測試翻譯」。
 
 ## 支援的 CSV 欄位
 

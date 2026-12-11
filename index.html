@@ -81,7 +81,7 @@
               <p class="eyebrow">SPOKEN THAI AI</p>
               <h2>口語翻譯</h2>
             </div>
-            <button id="translateSetupBadge" class="status-badge clickable-badge" type="button">未設 Gemini Key</button>
+            <button id="translateSetupBadge" class="status-badge clickable-badge" type="button">未設 DeepSeek Key</button>
           </div>
 
           <div class="panel translate-input-panel">
@@ -108,7 +108,7 @@
 
           <div id="translateLoading" class="panel translate-loading" hidden>
             <div class="spinner" aria-hidden="true"></div>
-            <span>Gemini 正在轉成地道泰文口語...</span>
+            <span>DeepSeek 正在轉成地道泰文口語...</span>
           </div>
 
           <div id="translateResultCard" class="panel translate-result" hidden>
@@ -446,47 +446,57 @@
             </label>
           </div>
 
-          <!-- Google Gemini Translator Settings Panel -->
-          <div id="geminiSettingsCard" class="panel tts-card">
+          <!-- DeepSeek Translator Settings Panel -->
+          <div id="deepseekSettingsCard" class="panel tts-card">
             <div class="panel-header">
               <div>
-                <h3>Google Gemini 口語翻譯</h3>
-                <p class="panel-subtitle">將廣東話句子轉成地道泰文口語，附逐詞拆解與讀音提示</p>
+                <h3>DeepSeek 口語翻譯</h3>
+                <p class="panel-subtitle">香港直連可用，將廣東話轉成地道泰文口語並附逐詞拆解與讀音提示</p>
               </div>
-              <span id="geminiStatusBadge" class="status-badge">未設定</span>
+              <span id="deepseekStatusBadge" class="status-badge">未設定</span>
             </div>
 
             <div class="field-group">
-              <label for="geminiApiKey">Gemini API Key（只儲存於本機）</label>
+              <label for="deepseekApiKey">DeepSeek API Key（只儲存於本機）</label>
               <div class="input-with-action">
                 <input
-                  id="geminiApiKey"
+                  id="deepseekApiKey"
                   type="password"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="AIza..."
+                  placeholder="sk-..."
                 />
-                <button id="toggleGeminiKeyVisibility" class="inline-text-btn" type="button">顯示</button>
+                <button id="toggleDeepseekKeyVisibility" class="inline-text-btn" type="button">顯示</button>
               </div>
-              <small class="field-hint">可於 Google AI Studio 免費建立 API Key，只存於本機瀏覽器不會上傳。</small>
+              <small class="field-hint">可於 platform.deepseek.com 建立 API Key，只存於本機瀏覽器不會上傳。</small>
             </div>
 
             <div class="field-group">
               <div class="label-row">
-                <label for="geminiModel">Gemini 模型</label>
-                <button id="fetchGeminiModelsBtn" class="text-button" type="button">載入可用模型</button>
+                <label for="deepseekModel">DeepSeek 模型</label>
+                <button id="fetchDeepseekModelsBtn" class="text-button" type="button">載入可用模型</button>
               </div>
-              <select id="geminiModel">
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（推薦，快速省額度）</option>
-                <option value="gemini-3.8-flash">Gemini 3.8 Flash（最高翻譯與理解質素）</option>
-                <option value="gemini-flash-latest">Gemini Flash Latest（自動最新 Flash）</option>
-                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite（舊版穩定）</option>
+              <select id="deepseekModel">
+                <option value="deepseek-flash">DeepSeek Flash（推薦，快速省額度）</option>
+                <option value="deepseek-v4-pro">DeepSeek V4 Pro（更高理解質素）</option>
               </select>
             </div>
 
+            <div class="field-group">
+              <label for="deepseekBaseUrl">API Base URL（進階，預設 DeepSeek 官方）</label>
+              <input
+                id="deepseekBaseUrl"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://api.deepseek.com"
+              />
+              <small class="field-hint">預設 https://api.deepseek.com；亦相容 OpenRouter 等 OpenAI 格式端點。</small>
+            </div>
+
             <div class="tts-action-row">
-              <button id="saveGeminiBtn" class="primary-button compact-btn" type="button">儲存設定</button>
-              <button id="testGeminiBtn" class="secondary-button compact-btn" type="button">測試翻譯</button>
+              <button id="saveDeepseekBtn" class="primary-button compact-btn" type="button">儲存設定</button>
+              <button id="testDeepseekBtn" class="secondary-button compact-btn" type="button">測試翻譯</button>
             </div>
           </div>
 

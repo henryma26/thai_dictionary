@@ -12,8 +12,8 @@ const STORAGE_KEYS = {
   theme: "thai-dictionary-theme",
   tts: "thai-dictionary-tts",
   voices: "thai-dictionary-eleven-voices",
-  gemini: "thai-dictionary-gemini",
-  geminiModels: "thai-dictionary-gemini-models",
+  deepseek: "thai-dictionary-deepseek",
+  deepseekModels: "thai-dictionary-deepseek-models",
   translateHistory: "thai-dictionary-translate-history",
 };
 
@@ -24,24 +24,23 @@ const DEFAULT_TTS = {
   fallbackToSystem: true,
 };
 
-const DEFAULT_GEMINI = {
+const DEFAULT_DEEPSEEK = {
   apiKey: "",
-  modelId: "gemini-3.5-flash-lite",
+  modelId: "deepseek-flash",
+  baseUrl: "https://api.deepseek.com",
 };
 
-const BUILTIN_GEMINI_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite（推薦，快速省額度）" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash（最高翻譯與理解質素）" },
-  { id: "gemini-flash-latest", label: "Gemini Flash Latest（自動最新 Flash）" },
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite（舊版穩定）" },
+const BUILTIN_DEEPSEEK_MODELS = [
+  { id: "deepseek-flash", label: "DeepSeek Flash（推薦，快速省額度）" },
+  { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro（更高理解質素）" },
 ];
 
 const savedTts = loadJson(STORAGE_KEYS.tts, {});
-const savedGemini = loadJson(STORAGE_KEYS.gemini, {});
+const savedDeepseek = loadJson(STORAGE_KEYS.deepseek, {});
 const savedFavorites = loadJson(STORAGE_KEYS.favorites, []);
 const savedRecents = loadJson(STORAGE_KEYS.recents, []);
 const savedVoices = loadJson(STORAGE_KEYS.voices, []);
-const savedGeminiModels = loadJson(STORAGE_KEYS.geminiModels, []);
+const savedDeepseekModels = loadJson(STORAGE_KEYS.deepseekModels, []);
 const savedTranslateHistory = loadJson(STORAGE_KEYS.translateHistory, []);
 
 const state = {
@@ -57,11 +56,11 @@ const state = {
     ...(savedTts && typeof savedTts === "object" ? savedTts : {}),
   },
   voices: Array.isArray(savedVoices) ? savedVoices : [],
-  gemini: {
-    ...DEFAULT_GEMINI,
-    ...(savedGemini && typeof savedGemini === "object" ? savedGemini : {}),
+  deepseek: {
+    ...DEFAULT_DEEPSEEK,
+    ...(savedDeepseek && typeof savedDeepseek === "object" ? savedDeepseek : {}),
   },
-  geminiModels: Array.isArray(savedGeminiModels) ? savedGeminiModels : [],
+  deepseekModels: Array.isArray(savedDeepseekModels) ? savedDeepseekModels : [],
   translateHistory: Array.isArray(savedTranslateHistory) ? savedTranslateHistory : [],
   currentTranslation: null,
   cachedAudioKeys: new Set(),
@@ -182,14 +181,15 @@ const elements = {
   preloadProgressText: document.querySelector("#preloadProgressText"),
   cancelPreloadBtn: document.querySelector("#cancelPreloadBtn"),
   ttsFallbackToggle: document.querySelector("#ttsFallbackToggle"),
-  geminiSettingsCard: document.querySelector("#geminiSettingsCard"),
-  geminiStatusBadge: document.querySelector("#geminiStatusBadge"),
-  geminiApiKey: document.querySelector("#geminiApiKey"),
-  toggleGeminiKeyVisibility: document.querySelector("#toggleGeminiKeyVisibility"),
-  geminiModel: document.querySelector("#geminiModel"),
-  fetchGeminiModelsBtn: document.querySelector("#fetchGeminiModelsBtn"),
-  saveGeminiBtn: document.querySelector("#saveGeminiBtn"),
-  testGeminiBtn: document.querySelector("#testGeminiBtn"),
+  deepseekSettingsCard: document.querySelector("#deepseekSettingsCard"),
+  deepseekStatusBadge: document.querySelector("#deepseekStatusBadge"),
+  deepseekApiKey: document.querySelector("#deepseekApiKey"),
+  toggleDeepseekKeyVisibility: document.querySelector("#toggleDeepseekKeyVisibility"),
+  deepseekModel: document.querySelector("#deepseekModel"),
+  deepseekBaseUrl: document.querySelector("#deepseekBaseUrl"),
+  fetchDeepseekModelsBtn: document.querySelector("#fetchDeepseekModelsBtn"),
+  saveDeepseekBtn: document.querySelector("#saveDeepseekBtn"),
+  testDeepseekBtn: document.querySelector("#testDeepseekBtn"),
   searchRemarks: document.querySelector("#searchRemarks"),
   themeButtons: document.querySelectorAll(".theme-btn"),
   networkStatus: document.querySelector("#networkStatus"),
@@ -1509,20 +1509,32 @@ function gradeFlashcard(known) {
   renderFlashcards({ autoPlayListen: fc.mode === "listen" });
 }
 
-/* ==================== Google Gemini Cantonese -> Spoken Thai Translator ==================== */
+/* ==================== DeepSeek Cantonese -> Spoken Thai Translator ==================== */
 
-function isGeminiConfigured() {
-  return Boolean(state.gemini.apiKey.trim());
+function isDeepseekConfigured() {
+  return Boolean(state.deepseek.apiKey.trim());
 }
 
-function renderGeminiModelOptions() {
-  const select = elements.geminiModel;
-  const currentModel = state.gemini.modelId || DEFAULT_GEMINI.modelId;
+function getDeepseekEndpoint(path) {
+  const raw = (state.deepseek.baseUrl || DEFAULT_DEEPSEEK.baseUrl).trim().replace(/\/+$/, "");
+  const base = raw || DEFAULT_DEEPSEEK.baseUrl;
+  if (path === "chat/completions") {
+    return base.endsWith("/v1") ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
+  }
+  if (path === "models") {
+    return base.endsWith("/v1") ? `${base}/models` : `${base}/models`;
+  }
+  return `${base}/${path}`;
+}
+
+function renderDeepseekModelOptions() {
+  const select = elements.deepseekModel;
+  const currentModel = state.deepseek.modelId || DEFAULT_DEEPSEEK.modelId;
   select.replaceChildren();
 
   const merged = new Map();
-  BUILTIN_GEMINI_MODELS.forEach((m) => merged.set(m.id, m.label));
-  state.geminiModels.forEach((m) => {
+  BUILTIN_DEEPSEEK_MODELS.forEach((m) => merged.set(m.id, m.label));
+  state.deepseekModels.forEach((m) => {
     if (m?.id && !merged.has(m.id)) {
       merged.set(m.id, m.label || m.id);
     }
@@ -1541,146 +1553,132 @@ function renderGeminiModelOptions() {
   select.value = currentModel;
 }
 
-function syncGeminiSettingsUI() {
-  elements.geminiApiKey.value = state.gemini.apiKey;
-  renderGeminiModelOptions();
+function syncDeepseekSettingsUI() {
+  elements.deepseekApiKey.value = state.deepseek.apiKey;
+  elements.deepseekBaseUrl.value = state.deepseek.baseUrl || DEFAULT_DEEPSEEK.baseUrl;
+  renderDeepseekModelOptions();
 
-  const configured = isGeminiConfigured();
-  const shortModel = state.gemini.modelId || DEFAULT_GEMINI.modelId;
-  elements.geminiStatusBadge.textContent = configured ? `已啟用 (${shortModel})` : "未設定";
-  elements.geminiStatusBadge.classList.toggle("active", configured);
+  const configured = isDeepseekConfigured();
+  const shortModel = state.deepseek.modelId || DEFAULT_DEEPSEEK.modelId;
+  elements.deepseekStatusBadge.textContent = configured ? `已啟用 (${shortModel})` : "未設定";
+  elements.deepseekStatusBadge.classList.toggle("active", configured);
 
-  elements.translateSetupBadge.textContent = configured ? `Gemini · ${shortModel}` : "未設 Gemini Key（點此設定）";
+  elements.translateSetupBadge.textContent = configured ? `DeepSeek · ${shortModel}` : "未設 DeepSeek Key（點此設定）";
   elements.translateSetupBadge.classList.toggle("active", configured);
 }
 
-function saveGeminiSettingsFromInputs({ silent = false } = {}) {
-  state.gemini = {
-    apiKey: elements.geminiApiKey.value.trim(),
-    modelId: elements.geminiModel.value || DEFAULT_GEMINI.modelId,
+function saveDeepseekSettingsFromInputs({ silent = false } = {}) {
+  const baseUrlInput = elements.deepseekBaseUrl.value.trim().replace(/\/+$/, "");
+  state.deepseek = {
+    apiKey: elements.deepseekApiKey.value.trim(),
+    modelId: elements.deepseekModel.value || DEFAULT_DEEPSEEK.modelId,
+    baseUrl: baseUrlInput || DEFAULT_DEEPSEEK.baseUrl,
   };
-  saveJson(STORAGE_KEYS.gemini, state.gemini);
-  syncGeminiSettingsUI();
-  if (!silent) showToast("已儲存 Gemini 翻譯設定");
+  saveJson(STORAGE_KEYS.deepseek, state.deepseek);
+  syncDeepseekSettingsUI();
+  if (!silent) showToast("已儲存 DeepSeek 翻譯設定");
 }
 
-async function fetchGeminiModels() {
-  const apiKey = elements.geminiApiKey.value.trim();
+async function fetchDeepseekModels() {
+  saveDeepseekSettingsFromInputs({ silent: true });
+  const apiKey = state.deepseek.apiKey.trim();
   if (!apiKey) {
-    showToast("請先輸入 Gemini API Key");
-    elements.geminiApiKey.focus();
+    showToast("請先輸入 DeepSeek API Key");
+    elements.deepseekApiKey.focus();
     return;
   }
 
-  elements.fetchGeminiModelsBtn.disabled = true;
-  elements.fetchGeminiModelsBtn.textContent = "載入中...";
+  elements.fetchDeepseekModelsBtn.disabled = true;
+  elements.fetchDeepseekModelsBtn.textContent = "載入中...";
 
   try {
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-      headers: { "x-goog-api-key": apiKey },
+    const response = await fetch(getDeepseekEndpoint("models"), {
+      headers: { Authorization: `Bearer ${apiKey}` },
     });
     if (!response.ok) {
-      if (response.status === 400 || response.status === 401 || response.status === 403) {
-        throw new Error("Gemini API Key 無效或未啟用");
+      if (response.status === 401 || response.status === 403) {
+        throw new Error("DeepSeek API Key 無效或未授權");
       }
       throw new Error(`無法載入模型清單 (${response.status})`);
     }
     const data = await response.json();
-    const models = (data.models || [])
-      .filter(
-        (m) =>
-          Array.isArray(m.supportedGenerationMethods) &&
-          m.supportedGenerationMethods.includes("generateContent") &&
-          typeof m.name === "string" &&
-          m.name.includes("gemini") &&
-          !m.name.includes("embedding") &&
-          !m.name.includes("tts") &&
-          !m.name.includes("image"),
-      )
-      .map((m) => {
-        const id = m.name.replace(/^models\//, "");
-        return {
-          id,
-          label: m.displayName ? `${m.displayName} (${id})` : id,
-        };
-      });
+    const models = (data.data || [])
+      .filter((m) => m && typeof m.id === "string")
+      .map((m) => ({
+        id: m.id,
+        label: m.name ? `${m.name} (${m.id})` : m.id,
+      }));
 
-    state.geminiModels = models;
-    saveJson(STORAGE_KEYS.geminiModels, models);
-    renderGeminiModelOptions();
-    showToast(`已載入 ${models.length} 個可用 Gemini 模型`);
+    if (models.length === 0) {
+      throw new Error("未能取得可用模型清單");
+    }
+
+    state.deepseekModels = models;
+    saveJson(STORAGE_KEYS.deepseekModels, models);
+    renderDeepseekModelOptions();
+    showToast(`已載入 ${models.length} 個可用模型`);
   } catch (error) {
-    showToast(error instanceof Error ? error.message : "載入模型清單失敗");
+    if (error instanceof TypeError) {
+      showToast("連線被瀏覽器阻擋或網絡異常，請檢查 Base URL 或網絡");
+    } else {
+      showToast(error instanceof Error ? error.message : "載入模型清單失敗");
+    }
   } finally {
-    elements.fetchGeminiModelsBtn.disabled = false;
-    elements.fetchGeminiModelsBtn.textContent = "載入可用模型";
+    elements.fetchDeepseekModelsBtn.disabled = false;
+    elements.fetchDeepseekModelsBtn.textContent = "載入可用模型";
   }
 }
 
-async function callGeminiSpokenThai(cantoneseText, signal) {
-  const apiKey = state.gemini.apiKey.trim();
-  const modelId = state.gemini.modelId || DEFAULT_GEMINI.modelId;
+async function callDeepseekSpokenThai(cantoneseText, signal) {
+  const apiKey = state.deepseek.apiKey.trim();
+  const modelId = state.deepseek.modelId || DEFAULT_DEEPSEEK.modelId;
+  const endpoint = getDeepseekEndpoint("chat/completions");
 
-  const systemInstruction = [
+  const systemPrompt = [
     "你是一位精通香港廣東話與曼谷地道泰文口語（ภาษาพูด）的雙語老師。",
     "請將使用者輸入的香港廣東話句子，翻譯成泰國人日常真正會講的地道口語泰文（不要生硬書面語）。",
-    "嚴格只回傳符合 JSON schema 的資料：",
-    "- thai：純泰文口語句子（不要夾雜括號、羅馬拼音或中文，方便直接交給語音合成朗讀）。",
-    "- romanization：清晰易讀的泰文羅馬拼音（音節用連字號或空白分開，例如 mai sai phet na khrap）。",
-    "- cantoneseHint：香港廣東話近似諧音提示，幫助用家快速讀出口語語感。",
-    "- note：一句簡短香港廣東話用法貼士（例如提提男講 ครับ／女講 ค่ะ，或地道省略用法）。",
-    "- breakdown：按句子順序逐個詞語／短語拆解，每項包含 thai（純泰文詞）、romanization（拼音）、cantoneseHint（廣東話諧音）、meaning（簡短廣東話意思）。",
+    "請嚴格只輸出一個有效的 JSON 物件，不要加任何解釋文字或 markdown 標記，JSON 格式必須如下：",
+    "{",
+    '  "thai": "純泰文口語句子（不要夾雜括號、羅馬拼音或中文，方便直接朗讀）",',
+    '  "romanization": "清晰易讀的泰文羅馬拼音（音節用空白或連字號分開，例如 mai sai phrik na khrap）",',
+    '  "cantoneseHint": "香港廣東話近似諧音提示，幫用家快速上口",',
+    '  "note": "一句簡短香港廣東話用法貼士（例如提提男講 ครับ／女講 ค่ะ，或地道省略用法）",',
+    '  "breakdown": [',
+    '    { "thai": "單個泰文詞", "romanization": "拼音", "cantoneseHint": "廣東話諧音", "meaning": "簡短廣東話意思" }',
+    "  ]",
+    "}",
   ].join("\n");
 
   const body = {
-    system_instruction: {
-      parts: [{ text: systemInstruction }],
-    },
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: `請將以下廣東話轉成地道泰文口語：\n${cantoneseText}` }],
-      },
+    model: modelId,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: `請將以下廣東話轉成地道泰文口語並以 JSON 回覆：\n${cantoneseText}` },
     ],
-    generationConfig: {
-      temperature: 0.3,
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: "OBJECT",
-        properties: {
-          thai: { type: "STRING" },
-          romanization: { type: "STRING" },
-          cantoneseHint: { type: "STRING" },
-          note: { type: "STRING" },
-          breakdown: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                thai: { type: "STRING" },
-                romanization: { type: "STRING" },
-                cantoneseHint: { type: "STRING" },
-                meaning: { type: "STRING" },
-              },
-              required: ["thai", "romanization", "meaning"],
-            },
-          },
-        },
-        required: ["thai", "romanization", "breakdown"],
-      },
-    },
+    response_format: { type: "json_object" },
+    max_tokens: 1024,
   };
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  // Disable thinking mode on official DeepSeek V4 models so translation responds instantly
+  if (endpoint.includes("api.deepseek.com")) {
+    body.reasoning_effort = "none";
+  }
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new Error("無法連線至 DeepSeek API（請檢查網絡，或確認此端點支援瀏覽器直連）");
+  }
 
   if (!response.ok) {
     let detail = "";
@@ -1690,22 +1688,25 @@ async function callGeminiSpokenThai(cantoneseText, signal) {
     } catch {
       // ignore
     }
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
-      throw new Error(detail || "Gemini API Key 無效或未授權");
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(detail || "DeepSeek API Key 無效或未授權");
+    }
+    if (response.status === 402) {
+      throw new Error("DeepSeek 帳戶餘額不足，請先充值");
     }
     if (response.status === 404) {
-      throw new Error("所選 Gemini 模型不可用，請到詞庫頁切換模型");
+      throw new Error("所選模型不可用，請到詞庫頁按「載入可用模型」切換");
     }
     if (response.status === 429) {
-      throw new Error("Gemini API 請求次數已達上限，請稍後再試");
+      throw new Error("DeepSeek 請求過快或達上限，請稍後再試");
     }
-    throw new Error(detail || `Gemini 連線錯誤 (${response.status})`);
+    throw new Error(detail || `DeepSeek 連線錯誤 (${response.status})`);
   }
 
   const data = await response.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
+  const rawText = String(data?.choices?.[0]?.message?.content ?? "").trim();
   if (!rawText) {
-    throw new Error("Gemini 沒有回傳翻譯結果，請再試一次");
+    throw new Error("DeepSeek 沒有回傳翻譯結果，請再試一次");
   }
 
   const cleanedJson = rawText
@@ -1887,13 +1888,13 @@ async function runCantoneseTranslation() {
       showToast("離線模式：已載入本機翻譯紀錄");
       return;
     }
-    showToast("目前為離線狀態，無法呼叫 Gemini 翻譯");
+    showToast("目前為離線狀態，無法呼叫 DeepSeek 翻譯");
     return;
   }
 
-  if (!isGeminiConfigured()) {
-    showToast("請先喺「詞庫」頁輸入 Google Gemini API Key");
-    openGeminiSettings();
+  if (!isDeepseekConfigured()) {
+    showToast("請先喺「詞庫」頁輸入 DeepSeek API Key");
+    openDeepseekSettings();
     return;
   }
 
@@ -1908,7 +1909,7 @@ async function runCantoneseTranslation() {
   elements.translateLoading.hidden = false;
 
   try {
-    const result = await callGeminiSpokenThai(source, controller.signal);
+    const result = await callDeepseekSpokenThai(source, controller.signal);
     if (controller.signal.aborted) return;
     renderTranslationResult(result);
     saveTranslationToHistory(result);
@@ -1925,33 +1926,33 @@ async function runCantoneseTranslation() {
   }
 }
 
-async function testGeminiTranslation() {
-  saveGeminiSettingsFromInputs({ silent: true });
-  if (!isGeminiConfigured()) {
-    showToast("請先輸入 Gemini API Key");
-    elements.geminiApiKey.focus();
+async function testDeepseekTranslation() {
+  saveDeepseekSettingsFromInputs({ silent: true });
+  if (!isDeepseekConfigured()) {
+    showToast("請先輸入 DeepSeek API Key");
+    elements.deepseekApiKey.focus();
     return;
   }
 
-  elements.testGeminiBtn.disabled = true;
-  elements.testGeminiBtn.textContent = "測試中...";
+  elements.testDeepseekBtn.disabled = true;
+  elements.testDeepseekBtn.textContent = "測試中...";
   try {
-    const result = await callGeminiSpokenThai("唔該唔好加辣");
+    const result = await callDeepseekSpokenThai("唔該唔好加辣");
     showToast(`測試成功：${result.thai}`);
   } catch (error) {
     showToast(error instanceof Error ? error.message : "測試翻譯失敗");
   } finally {
-    elements.testGeminiBtn.disabled = false;
-    elements.testGeminiBtn.textContent = "測試翻譯";
+    elements.testDeepseekBtn.disabled = false;
+    elements.testDeepseekBtn.textContent = "測試翻譯";
   }
 }
 
-function openGeminiSettings() {
+function openDeepseekSettings() {
   switchView("libraryView");
   window.setTimeout(() => {
-    elements.geminiSettingsCard?.scrollIntoView({ behavior: "smooth", block: "center" });
-    if (!state.gemini.apiKey.trim()) {
-      elements.geminiApiKey?.focus();
+    elements.deepseekSettingsCard?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!state.deepseek.apiKey.trim()) {
+      elements.deepseekApiKey?.focus();
     }
   }, 120);
 }
@@ -1991,7 +1992,7 @@ function updateLibraryDetails() {
       )
     : "—";
   syncTtsSettingsUI();
-  syncGeminiSettingsUI();
+  syncDeepseekSettingsUI();
 }
 
 function applyTheme(theme) {
@@ -2071,7 +2072,7 @@ function switchView(viewId) {
   });
 
   if (viewId === "translateView") {
-    syncGeminiSettingsUI();
+    syncDeepseekSettingsUI();
     renderTranslateHistory();
   }
   if (viewId === "favoritesView") renderFavorites();
@@ -2278,12 +2279,12 @@ function bindEvents() {
   });
 
   // Translate view (Cantonese -> Spoken Thai)
-  elements.translateSetupBadge.addEventListener("click", openGeminiSettings);
+  elements.translateSetupBadge.addEventListener("click", openDeepseekSettings);
   document.querySelectorAll(".example-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       elements.translateInput.value = chip.dataset.sample || "";
       elements.translateInput.focus();
-      if (isGeminiConfigured()) {
+      if (isDeepseekConfigured()) {
         runCantoneseTranslation();
       }
     });
@@ -2325,15 +2326,15 @@ function bindEvents() {
     showToast("已清除翻譯紀錄");
   });
 
-  // Gemini API settings
-  elements.toggleGeminiKeyVisibility.addEventListener("click", () => {
-    const isPassword = elements.geminiApiKey.type === "password";
-    elements.geminiApiKey.type = isPassword ? "text" : "password";
-    elements.toggleGeminiKeyVisibility.textContent = isPassword ? "隱藏" : "顯示";
+  // DeepSeek API settings
+  elements.toggleDeepseekKeyVisibility.addEventListener("click", () => {
+    const isPassword = elements.deepseekApiKey.type === "password";
+    elements.deepseekApiKey.type = isPassword ? "text" : "password";
+    elements.toggleDeepseekKeyVisibility.textContent = isPassword ? "隱藏" : "顯示";
   });
-  elements.fetchGeminiModelsBtn.addEventListener("click", fetchGeminiModels);
-  elements.saveGeminiBtn.addEventListener("click", () => saveGeminiSettingsFromInputs());
-  elements.testGeminiBtn.addEventListener("click", testGeminiTranslation);
+  elements.fetchDeepseekModelsBtn.addEventListener("click", fetchDeepseekModels);
+  elements.saveDeepseekBtn.addEventListener("click", () => saveDeepseekSettingsFromInputs());
+  elements.testDeepseekBtn.addEventListener("click", testDeepseekTranslation);
 
   // CSV Import & General Settings
   document.querySelectorAll(".import-trigger").forEach((button) => {
