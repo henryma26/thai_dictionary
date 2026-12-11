@@ -2855,17 +2855,70 @@ function bindEvents() {
   elements.dialogClose.addEventListener("click", () => elements.importDialog.close());
   window.addEventListener("online", updateNetworkStatus);
   window.addEventListener("offline", updateNetworkStatus);
+  const isStandalone = () =>
+    window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+  const updateInstallButtonUI = () => {
+    if (isStandalone()) {
+      elements.installButton.hidden = true;
+      return;
+    }
+    elements.installButton.hidden = false;
+    elements.installButton.textContent = state.deferredInstallPrompt
+      ? "一鍵安裝到主畫面（桌面 App）"
+      : "安裝到主畫面（桌面 App）";
+  };
+
+  updateInstallButtonUI();
+
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     state.deferredInstallPrompt = event;
-    elements.installButton.hidden = false;
+    updateInstallButtonUI();
   });
-  elements.installButton.addEventListener("click", async () => {
-    if (!state.deferredInstallPrompt) return;
-    state.deferredInstallPrompt.prompt();
-    await state.deferredInstallPrompt.userChoice;
+
+  window.addEventListener("appinstalled", () => {
     state.deferredInstallPrompt = null;
     elements.installButton.hidden = true;
+    showToast("已成功安裝「泰語快查」到主畫面！");
+  });
+
+  elements.installButton.addEventListener("click", async () => {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      const choice = await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      if (choice?.outcome === "accepted") {
+        elements.installButton.hidden = true;
+      } else {
+        updateInstallButtonUI();
+      }
+      return;
+    }
+
+    const ua = navigator.userAgent || "";
+    const isIOS = /iPad|iPhone|iPod/i.test(ua);
+    const isAndroid = /Android/i.test(ua);
+
+    if (isIOS) {
+      showDialog(
+        "安裝到 iPhone / iPad 主畫面",
+        "請用 Safari 開啟本網址，按底部中間的「分享（↑）」圖示，向下滑選擇「加入主畫面」，再按右上角「新增」即可。",
+        true,
+      );
+    } else if (isAndroid) {
+      showDialog(
+        "安裝到 Android 主畫面",
+        "請確認以正式版 Chrome 開啟（勿用 WhatsApp／IG 內置瀏覽器或無痕模式），重新整理一次頁面後，按右上角「⋮」→「加到主畫面」→「安裝」。",
+        true,
+      );
+    } else {
+      showDialog(
+        "安裝到電腦桌面",
+        "請在 Chrome 或 Edge 網址列最右側按「安裝」圖示（或右上角選單 → 儲存並分享 → 安裝網頁應用程式）。",
+        true,
+      );
+    }
   });
 }
 
