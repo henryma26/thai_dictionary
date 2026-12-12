@@ -1855,6 +1855,66 @@ dd {
   line-height: 1.45;
 }
 
+.sync-inline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-elevated);
+  font-size: 0.78rem;
+}
+
+.sync-inline-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.sync-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9aa8a6;
+}
+
+.sync-dot.online {
+  background: #22a06b;
+  box-shadow: 0 0 0 3px rgba(34, 160, 107, 0.16);
+}
+
+.sync-dot.syncing {
+  background: var(--accent);
+  animation: pulse-audio 900ms ease-in-out infinite;
+}
+
+.sync-last-info {
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.backup-box {
+  margin-top: 16px;
+}
+
+.field-hint code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  color: var(--primary-dark);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+}
+
 /* ==================== Bottom Navigation ==================== */
 
 .bottom-nav {

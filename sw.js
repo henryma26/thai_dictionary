@@ -1,4 +1,4 @@
-const CACHE_NAME = "thai-pocket-dictionary-v7";
+const CACHE_NAME = "thai-pocket-dictionary-v8";
 const APP_SHELL = [
   "./",
   "./index.html",

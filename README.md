@@ -13,15 +13,19 @@
   - 一次輸入廣東話，同時輸出**地道口語（ภาษาพูด）**及**正式／職場／考試書面語（ภาษาทางการ）**，附羅馬拼音、廣東話近似讀音、用法貼士及**逐詞拆解**
   - 整句及拆解後的每個泰文字均可一按播放 ElevenLabs AI 發音（含 `0.75x` 慢速與離線快取）
   - 內置永久**常用句庫（IndexedDB）**，一按儲存常用句子（保留口語＋正式雙版本），支援句庫內即時搜尋與離線重聽
+- **跨裝置雲端同步（GitHub Gist）＋ JSON 備份還原**
+  - 將「常用句庫」與「收藏詞彙」自動雙向合併同步至私人 Secret Gist，另一部手機或電腦貼上同一條僅限 `gist` 權限的 GitHub Token 即自動拉取還原
+  - 另支援一鍵匯出／匯入 JSON 檔案備份（匯入自動智能合併，不會覆蓋較新資料）
 - **收藏頁內搜尋**：於收藏清單內即時篩選詞彙
 - **閃卡溫習模式**：支援「收藏詞彙／全部詞庫」及「睇字估意思／聽聲估意思」雙模式，搭配 AI 發音、隨機洗牌與未熟記重溫
-- 一按複製泰文、CSV 更新保留收藏、深淺色主題手動切換及 Android / 桌面 PWA 安裝
+- 一按複製泰文、CSV 更新保留收藏、深淺色主題手動切換及 Android / iOS / 桌面 PWA 安裝
 
-## 設定 ElevenLabs AI 發音與 DeepSeek 口語翻譯
+## 設定 ElevenLabs、DeepSeek 與跨裝置同步
 
 1. 開啟「詞庫」分頁：
    - **ElevenLabs AI 發音**：貼上你的 ElevenLabs API Key、載入聲音或貼上 Voice ID，按「儲存設定」及「測試發音」。
-   - **DeepSeek 口語翻譯**：貼上於 `platform.deepseek.com` 建立的 DeepSeek API Key（只保存在本機瀏覽器），按「儲存設定」及「測試翻譯」。
+   - **DeepSeek 泰文翻譯**：貼上於 `platform.deepseek.com` 建立的 DeepSeek API Key（只保存在本機瀏覽器），按「儲存設定」及「測試翻譯」。
+   - **跨裝置雲端同步（GitHub Gist）**：於 GitHub 建立一條只勾選 `gist` 權限的 Personal Access Token，貼上後按「儲存並立即同步」；換另一部手機或電腦貼上同一條 Token 即會自動同步你的常用句庫與收藏。
 
 ## 支援的 CSV 欄位
 

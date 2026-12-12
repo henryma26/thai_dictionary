@@ -225,6 +225,14 @@
 
           <!-- Sub-pane 2: Saved Sentences Bank -->
           <div id="translateSavedPane" hidden>
+            <div id="savedSyncBar" class="sync-inline-bar">
+              <div class="sync-inline-text">
+                <span id="savedSyncDot" class="sync-dot"></span>
+                <span id="savedSyncStatusText">尚未啟用雲端同步（僅存本機）</span>
+              </div>
+              <button id="savedSyncActionBtn" class="text-button" type="button">設定跨裝置同步</button>
+            </div>
+
             <div id="savedSentenceSearchWrap" class="search-wrap compact-search" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path d="m21 21-4.35-4.35m2.35-5.15a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z" />
@@ -606,6 +614,72 @@
             </div>
           </div>
 
+          <!-- Cross-Device Cloud Sync (GitHub Gist + JSON Backup) Panel -->
+          <div id="syncSettingsCard" class="panel tts-card">
+            <div class="panel-header">
+              <div>
+                <h3>跨裝置雲端同步（GitHub Gist）</h3>
+                <p class="panel-subtitle">免費把「常用句庫」與「收藏詞彙」自動同步至另一部手機或電腦</p>
+              </div>
+              <span id="syncStatusBadge" class="status-badge">未設定</span>
+            </div>
+
+            <div class="field-group">
+              <label for="syncGithubToken">GitHub Personal Access Token（僅需 gist 權限）</label>
+              <div class="input-with-action">
+                <input
+                  id="syncGithubToken"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="ghp_... 或 github_pat_..."
+                />
+                <button id="toggleSyncTokenVisibility" class="inline-text-btn" type="button">顯示</button>
+              </div>
+              <small class="field-hint">
+                於 GitHub Settings → Developer settings → Tokens (classic) 建立只勾選 <code>gist</code> 權限的 Token。換另一部裝置只要貼上同一條 Token，就會自動搵返你的私人同步檔。
+              </small>
+            </div>
+
+            <div class="field-group">
+              <label for="syncGistId">私人 Gist ID（選填，留空會自動尋找或建立）</label>
+              <input
+                id="syncGistId"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="自動建立並綁定，一般無須手填"
+              />
+            </div>
+
+            <div class="tts-action-row">
+              <button id="saveAndSyncBtn" class="primary-button compact-btn" type="button">儲存並立即同步</button>
+              <button id="syncNowBtn" class="secondary-button compact-btn" type="button">立即同步</button>
+            </div>
+
+            <p id="syncLastInfo" class="sync-last-info">同步範圍：常用句庫＋收藏詞彙 · 尚未同步</p>
+
+            <label class="toggle-row divider-top">
+              <span>
+                <strong>自動背景同步</strong>
+                <small>儲存／刪除常用句或收藏詞彙時自動同步到雲端</small>
+              </span>
+              <input id="syncAutoToggle" type="checkbox" checked />
+              <span class="toggle" aria-hidden="true"></span>
+            </label>
+
+            <div class="cache-box backup-box">
+              <div class="cache-info">
+                <strong>本機檔案備份／還原（JSON）</strong>
+                <small>免 Token 手動匯出常用句庫與收藏詞彙，匯入時會自動合併唔覆蓋</small>
+              </div>
+              <div class="cache-actions">
+                <button id="exportBackupBtn" class="mini-outline-btn" type="button">匯出 JSON 備份</button>
+                <button id="importBackupBtn" class="mini-outline-btn" type="button">匯入 JSON 備份</button>
+              </div>
+            </div>
+          </div>
+
           <!-- General Settings Panel -->
           <div class="panel settings-card">
             <label class="toggle-row">
@@ -663,6 +737,7 @@
     </div>
 
     <input id="csvInput" type="file" accept=".csv,text/csv" hidden />
+    <input id="backupJsonInput" type="file" accept=".json,application/json" hidden />
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

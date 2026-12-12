@@ -8,6 +8,7 @@ const MAX_RESULTS = 100;
 
 const STORAGE_KEYS = {
   favorites: "thai-dictionary-favorites",
+  favoriteMeta: "thai-dictionary-favorite-meta",
   recents: "thai-dictionary-recents",
   searchRemarks: "thai-dictionary-search-remarks",
   theme: "thai-dictionary-theme",
@@ -16,7 +17,12 @@ const STORAGE_KEYS = {
   deepseek: "thai-dictionary-deepseek",
   deepseekModels: "thai-dictionary-deepseek-models",
   translateHistory: "thai-dictionary-translate-history",
+  deletedSentences: "thai-dictionary-deleted-sentences",
+  sync: "thai-dictionary-gist-sync",
 };
+
+const SYNC_FILENAME = "thai-dictionary-sync.json";
+const TOMBSTONE_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_TTS = {
   apiKey: "",
@@ -31,6 +37,14 @@ const DEFAULT_DEEPSEEK = {
   baseUrl: "https://api.deepseek.com",
 };
 
+const DEFAULT_SYNC = {
+  token: "",
+  gistId: "",
+  autoSync: true,
+  lastSyncedAt: null,
+  apiBaseUrl: "",
+};
+
 const BUILTIN_DEEPSEEK_MODELS = [
   { id: "deepseek-flash", label: "DeepSeek Flash（推薦，快速省額度）" },
   { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro（更高理解質素）" },
@@ -38,17 +52,46 @@ const BUILTIN_DEEPSEEK_MODELS = [
 
 const savedTts = loadJson(STORAGE_KEYS.tts, {});
 const savedDeepseek = loadJson(STORAGE_KEYS.deepseek, {});
+const savedSync = loadJson(STORAGE_KEYS.sync, {});
 const savedFavorites = loadJson(STORAGE_KEYS.favorites, []);
+const savedFavoriteMeta = loadJson(STORAGE_KEYS.favoriteMeta, {});
 const savedRecents = loadJson(STORAGE_KEYS.recents, []);
 const savedVoices = loadJson(STORAGE_KEYS.voices, []);
 const savedDeepseekModels = loadJson(STORAGE_KEYS.deepseekModels, []);
 const savedTranslateHistory = loadJson(STORAGE_KEYS.translateHistory, []);
+const savedDeletedSentences = loadJson(STORAGE_KEYS.deletedSentences, {});
+
+function initFavoriteMeta(favIds, meta) {
+  const result = {};
+  if (meta && typeof meta === "object") {
+    Object.entries(meta).forEach(([id, entry]) => {
+      if (entry && typeof entry === "object" && typeof entry.saved === "boolean") {
+        result[id] = { saved: entry.saved, updatedAt: Number(entry.updatedAt) || 1 };
+      }
+    });
+  }
+  if (Array.isArray(favIds)) {
+    favIds.forEach((id) => {
+      if (typeof id === "string" && !result[id]) {
+        result[id] = { saved: true, updatedAt: 1 };
+      }
+    });
+  }
+  return result;
+}
+
+const initialFavoriteMeta = initFavoriteMeta(savedFavorites, savedFavoriteMeta);
 
 const state = {
   activeView: "searchView",
   entries: [],
   metadata: null,
-  favorites: new Set(Array.isArray(savedFavorites) ? savedFavorites : []),
+  favorites: new Set(
+    Object.entries(initialFavoriteMeta)
+      .filter(([, entry]) => entry.saved)
+      .map(([id]) => id),
+  ),
+  favoriteMeta: initialFavoriteMeta,
   recents: Array.isArray(savedRecents) ? savedRecents : [],
   searchRemarks: loadJson(STORAGE_KEYS.searchRemarks, true),
   theme: loadJson(STORAGE_KEYS.theme, "system"),
@@ -62,6 +105,12 @@ const state = {
     ...(savedDeepseek && typeof savedDeepseek === "object" ? savedDeepseek : {}),
   },
   deepseekModels: Array.isArray(savedDeepseekModels) ? savedDeepseekModels : [],
+  sync: {
+    ...DEFAULT_SYNC,
+    ...(savedSync && typeof savedSync === "object" ? savedSync : {}),
+  },
+  deletedSentences:
+    savedDeletedSentences && typeof savedDeletedSentences === "object" ? { ...savedDeletedSentences } : {},
   translateHistory: Array.isArray(savedTranslateHistory) ? savedTranslateHistory : [],
   savedSentences: [],
   savedSentenceIds: new Set(),
@@ -102,6 +151,10 @@ const elements = {
   savedSentencesCount: document.querySelector("#savedSentencesCount"),
   translateRunPane: document.querySelector("#translateRunPane"),
   translateSavedPane: document.querySelector("#translateSavedPane"),
+  savedSyncBar: document.querySelector("#savedSyncBar"),
+  savedSyncDot: document.querySelector("#savedSyncDot"),
+  savedSyncStatusText: document.querySelector("#savedSyncStatusText"),
+  savedSyncActionBtn: document.querySelector("#savedSyncActionBtn"),
   translateInput: document.querySelector("#translateInput"),
   clearTranslateBtn: document.querySelector("#clearTranslateBtn"),
   runTranslateBtn: document.querySelector("#runTranslateBtn"),
@@ -189,6 +242,7 @@ const elements = {
   emptyFlashcardsAction: document.querySelector("#emptyFlashcardsAction"),
 
   csvInput: document.querySelector("#csvInput"),
+  backupJsonInput: document.querySelector("#backupJsonInput"),
   wordCount: document.querySelector("#wordCount"),
   sourceName: document.querySelector("#sourceName"),
   lastUpdated: document.querySelector("#lastUpdated"),
@@ -217,6 +271,17 @@ const elements = {
   fetchDeepseekModelsBtn: document.querySelector("#fetchDeepseekModelsBtn"),
   saveDeepseekBtn: document.querySelector("#saveDeepseekBtn"),
   testDeepseekBtn: document.querySelector("#testDeepseekBtn"),
+  syncSettingsCard: document.querySelector("#syncSettingsCard"),
+  syncStatusBadge: document.querySelector("#syncStatusBadge"),
+  syncGithubToken: document.querySelector("#syncGithubToken"),
+  toggleSyncTokenVisibility: document.querySelector("#toggleSyncTokenVisibility"),
+  syncGistId: document.querySelector("#syncGistId"),
+  saveAndSyncBtn: document.querySelector("#saveAndSyncBtn"),
+  syncNowBtn: document.querySelector("#syncNowBtn"),
+  syncLastInfo: document.querySelector("#syncLastInfo"),
+  syncAutoToggle: document.querySelector("#syncAutoToggle"),
+  exportBackupBtn: document.querySelector("#exportBackupBtn"),
+  importBackupBtn: document.querySelector("#importBackupBtn"),
   searchRemarks: document.querySelector("#searchRemarks"),
   themeButtons: document.querySelectorAll(".theme-btn"),
   networkStatus: document.querySelector("#networkStatus"),
@@ -238,6 +303,9 @@ let activeAudioAbort = null;
 let activeButton = null;
 let preloadAbortController = null;
 let translateAbortController = null;
+let syncDebounceTimer = null;
+let isSyncing = false;
+let pendingResync = false;
 
 function loadJson(key, fallback) {
   try {
@@ -316,6 +384,11 @@ async function putSavedSentence(record) {
   transaction.objectStore(SENTENCE_STORE).put(toSave);
   await transactionComplete(transaction);
 
+  if (state.deletedSentences[toSave.id]) {
+    delete state.deletedSentences[toSave.id];
+    saveJson(STORAGE_KEYS.deletedSentences, state.deletedSentences);
+  }
+
   state.savedSentences = [toSave, ...state.savedSentences.filter((item) => item.id !== toSave.id)];
   state.savedSentenceIds.add(toSave.id);
 }
@@ -326,8 +399,28 @@ async function deleteSavedSentence(id) {
   transaction.objectStore(SENTENCE_STORE).delete(id);
   await transactionComplete(transaction);
 
+  state.deletedSentences[id] = Date.now();
+  saveJson(STORAGE_KEYS.deletedSentences, state.deletedSentences);
+
   state.savedSentences = state.savedSentences.filter((item) => item.id !== id);
   state.savedSentenceIds.delete(id);
+}
+
+async function replaceSavedSentencesStore(records) {
+  const normalized = (records || [])
+    .map(normalizeTranslationRecord)
+    .filter(Boolean)
+    .sort((a, b) => (b.savedAt || b.createdAt || 0) - (a.savedAt || a.createdAt || 0));
+
+  const db = await openDatabase();
+  const transaction = db.transaction([SENTENCE_STORE], "readwrite");
+  const store = transaction.objectStore(SENTENCE_STORE);
+  store.clear();
+  normalized.forEach((item) => store.put(item));
+  await transactionComplete(transaction);
+
+  state.savedSentences = normalized;
+  state.savedSentenceIds = new Set(normalized.map((item) => item.id));
 }
 
 async function loadLibrary() {
@@ -1333,7 +1426,10 @@ function toggleFavorite(id) {
     state.favorites.delete(id);
     showToast("已取消收藏");
   }
+  state.favoriteMeta[id] = { saved: willSave, updatedAt: Date.now() };
   saveJson(STORAGE_KEYS.favorites, [...state.favorites]);
+  saveJson(STORAGE_KEYS.favoriteMeta, state.favoriteMeta);
+  scheduleAutoSync();
 
   // Update star buttons in-place so scroll position never jumps
   document.querySelectorAll(`.favorite-button[data-entry-id="${CSS.escape(id)}"]`).forEach((btn) => {
@@ -2031,6 +2127,7 @@ async function toggleSaveSentence(record) {
     updateSaveSentenceButtonUI();
     renderTranslateHistory();
     renderSavedSentences();
+    scheduleAutoSync();
   } catch {
     showToast("儲存常用句失敗，請稍後再試");
   }
@@ -2354,6 +2451,7 @@ async function runCantoneseTranslation() {
     if (state.savedSentenceIds.has(result.id)) {
       await putSavedSentence(result);
       renderSavedSentences();
+      scheduleAutoSync();
     }
   } catch (error) {
     if (controller.signal.aborted) return;
@@ -2400,6 +2498,478 @@ function openDeepseekSettings() {
   }, 120);
 }
 
+/* ==================== Cross-Device Sync (GitHub Gist + JSON Backup) ==================== */
+
+function isSyncConfigured() {
+  return Boolean(state.sync.token.trim());
+}
+
+function getGithubApiBase() {
+  const custom = (state.sync.apiBaseUrl || "").trim().replace(/\/+$/, "");
+  return custom || "https://api.github.com";
+}
+
+function pruneTombstones(tombstones) {
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  const cleaned = {};
+  if (tombstones && typeof tombstones === "object") {
+    Object.entries(tombstones).forEach(([id, ts]) => {
+      const num = Number(ts) || 0;
+      if (num > cutoff) cleaned[id] = num;
+    });
+  }
+  return cleaned;
+}
+
+function buildLocalSyncPayload() {
+  const cleanedTombstones = pruneTombstones(state.deletedSentences);
+  const favoritesMap = {};
+  Object.entries(state.favoriteMeta).forEach(([id, entry]) => {
+    if (entry && typeof entry.saved === "boolean") {
+      favoritesMap[id] = {
+        saved: entry.saved,
+        updatedAt: Number(entry.updatedAt) || 1,
+      };
+    }
+  });
+  state.favorites.forEach((id) => {
+    if (!favoritesMap[id]) {
+      favoritesMap[id] = { saved: true, updatedAt: 1 };
+    }
+  });
+
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    savedSentences: state.savedSentences.map(normalizeTranslationRecord).filter(Boolean),
+    deletedSentences: cleanedTombstones,
+    favorites: favoritesMap,
+  };
+}
+
+function normalizeRemoteFavorites(rawFavorites) {
+  const map = {};
+  if (Array.isArray(rawFavorites)) {
+    rawFavorites.forEach((id) => {
+      if (typeof id === "string") map[id] = { saved: true, updatedAt: 1 };
+    });
+  } else if (rawFavorites && typeof rawFavorites === "object") {
+    Object.entries(rawFavorites).forEach(([id, entry]) => {
+      if (entry && typeof entry === "object" && typeof entry.saved === "boolean") {
+        map[id] = { saved: entry.saved, updatedAt: Number(entry.updatedAt) || 1 };
+      }
+    });
+  }
+  return map;
+}
+
+function mergeSyncPayloads(localPayload, remotePayload) {
+  const remoteSentences = Array.isArray(remotePayload?.savedSentences)
+    ? remotePayload.savedSentences.map(normalizeTranslationRecord).filter(Boolean)
+    : [];
+  const localSentences = Array.isArray(localPayload?.savedSentences)
+    ? localPayload.savedSentences.map(normalizeTranslationRecord).filter(Boolean)
+    : [];
+
+  const localById = new Map(localSentences.map((s) => [s.id, s]));
+  const remoteById = new Map(remoteSentences.map((s) => [s.id, s]));
+  const localDel = localPayload?.deletedSentences || {};
+  const remoteDel = remotePayload?.deletedSentences || {};
+
+  const allSentenceIds = new Set([
+    ...localById.keys(),
+    ...remoteById.keys(),
+    ...Object.keys(localDel),
+    ...Object.keys(remoteDel),
+  ]);
+
+  const mergedSentences = [];
+  const mergedDeleted = {};
+
+  allSentenceIds.forEach((id) => {
+    const lItem = localById.get(id) || null;
+    const rItem = remoteById.get(id) || null;
+    const lSavedAt = lItem ? Number(lItem.savedAt || lItem.createdAt || 1) : 0;
+    const rSavedAt = rItem ? Number(rItem.savedAt || rItem.createdAt || 1) : 0;
+    const maxSavedAt = Math.max(lSavedAt, rSavedAt);
+    const maxDeletedAt = Math.max(Number(localDel[id]) || 0, Number(remoteDel[id]) || 0);
+
+    if (maxDeletedAt > maxSavedAt) {
+      mergedDeleted[id] = maxDeletedAt;
+      return;
+    }
+
+    let winner = null;
+    if (lItem && rItem) {
+      if (lSavedAt > rSavedAt) {
+        winner = lItem;
+      } else if (rSavedAt > lSavedAt) {
+        winner = rItem;
+      } else {
+        winner = rItem.formal && !lItem.formal ? rItem : lItem;
+      }
+    } else {
+      winner = lItem || rItem;
+    }
+
+    if (winner) {
+      mergedSentences.push({ ...winner, savedAt: maxSavedAt || Date.now() });
+    }
+  });
+
+  mergedSentences.sort((a, b) => (b.savedAt || b.createdAt || 0) - (a.savedAt || a.createdAt || 0));
+
+  const localFavs = normalizeRemoteFavorites(localPayload?.favorites);
+  const remoteFavs = normalizeRemoteFavorites(remotePayload?.favorites);
+  const allFavIds = new Set([...Object.keys(localFavs), ...Object.keys(remoteFavs)]);
+  const mergedFavMeta = {};
+
+  allFavIds.forEach((id) => {
+    const l = localFavs[id];
+    const r = remoteFavs[id];
+    if (l && r) {
+      mergedFavMeta[id] = l.updatedAt >= r.updatedAt ? l : r;
+    } else {
+      mergedFavMeta[id] = l || r;
+    }
+  });
+
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    savedSentences: mergedSentences,
+    deletedSentences: pruneTombstones(mergedDeleted),
+    favorites: mergedFavMeta,
+  };
+}
+
+function canonicalSyncFingerprint(payload) {
+  const sentences = (payload.savedSentences || [])
+    .map((s) => `${s.id}:${s.savedAt || 0}:${s.spoken?.thai || ""}:${s.formal?.thai || ""}`)
+    .sort();
+  const deleted = Object.entries(payload.deletedSentences || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}:${v}`);
+  const favs = Object.entries(normalizeRemoteFavorites(payload.favorites))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}:${v.saved ? 1 : 0}:${v.updatedAt}`);
+  return JSON.stringify({ sentences, deleted, favs });
+}
+
+async function applyMergedPayloadLocally(merged) {
+  await replaceSavedSentencesStore(merged.savedSentences);
+  state.deletedSentences = merged.deletedSentences || {};
+  saveJson(STORAGE_KEYS.deletedSentences, state.deletedSentences);
+
+  state.favoriteMeta = merged.favorites || {};
+  state.favorites = new Set(
+    Object.entries(state.favoriteMeta)
+      .filter(([, entry]) => entry.saved)
+      .map(([id]) => id),
+  );
+  saveJson(STORAGE_KEYS.favoriteMeta, state.favoriteMeta);
+  saveJson(STORAGE_KEYS.favorites, [...state.favorites]);
+
+  updateSaveSentenceButtonUI();
+  renderSavedSentences();
+  renderTranslateHistory();
+  renderFavorites();
+  renderSearch();
+  updateDeckCounts();
+}
+
+function formatSyncTime(timestamp) {
+  if (!timestamp) return "尚未同步";
+  const diffSec = Math.floor((Date.now() - timestamp) / 1000);
+  if (diffSec < 60) return "剛剛";
+  return new Intl.DateTimeFormat("zh-HK", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+function syncCloudUI({ syncing = false } = {}) {
+  elements.syncGithubToken.value = state.sync.token;
+  elements.syncGistId.value = state.sync.gistId;
+  elements.syncAutoToggle.checked = Boolean(state.sync.autoSync);
+
+  const configured = isSyncConfigured();
+  const timeText = formatSyncTime(state.sync.lastSyncedAt);
+
+  if (syncing) {
+    elements.syncStatusBadge.textContent = "同步中...";
+    elements.syncStatusBadge.classList.add("active");
+    elements.syncLastInfo.textContent = "正在與 GitHub Gist 雙向同步...";
+    elements.savedSyncDot.classList.add("online", "syncing");
+    elements.savedSyncStatusText.textContent = "正在同步雲端常用句庫...";
+    elements.savedSyncActionBtn.textContent = "同步中...";
+    elements.savedSyncActionBtn.disabled = true;
+    elements.saveAndSyncBtn.disabled = true;
+    elements.syncNowBtn.disabled = true;
+    return;
+  }
+
+  elements.saveAndSyncBtn.disabled = false;
+  elements.syncNowBtn.disabled = false;
+  elements.savedSyncActionBtn.disabled = false;
+  elements.savedSyncDot.classList.remove("syncing");
+
+  if (configured) {
+    elements.syncStatusBadge.textContent = state.sync.gistId ? "已連線" : "已設 Token";
+    elements.syncStatusBadge.classList.add("active");
+    elements.syncLastInfo.textContent = `同步範圍：常用句庫 (${state.savedSentences.length}) ＋ 收藏 (${state.favorites.size}) · 上次同步：${timeText}`;
+    elements.savedSyncDot.classList.add("online");
+    elements.savedSyncStatusText.textContent = `GitHub 雲端已啟用 · 上次同步：${timeText}`;
+    elements.savedSyncActionBtn.textContent = "立即同步";
+  } else {
+    elements.syncStatusBadge.textContent = "未設定";
+    elements.syncStatusBadge.classList.remove("active");
+    elements.syncLastInfo.textContent = "同步範圍：常用句庫＋收藏詞彙 · 尚未同步";
+    elements.savedSyncDot.classList.remove("online");
+    elements.savedSyncStatusText.textContent = "尚未啟用雲端同步（僅存本機）";
+    elements.savedSyncActionBtn.textContent = "設定跨裝置同步";
+  }
+}
+
+function saveSyncSettingsFromInputs() {
+  state.sync = {
+    ...state.sync,
+    token: elements.syncGithubToken.value.trim(),
+    gistId: elements.syncGistId.value.trim(),
+    autoSync: elements.syncAutoToggle.checked,
+  };
+  saveJson(STORAGE_KEYS.sync, state.sync);
+  syncCloudUI();
+}
+
+function scheduleAutoSync() {
+  if (!isSyncConfigured() || !state.sync.autoSync || !navigator.onLine) return;
+  window.clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = window.setTimeout(() => {
+    syncWithGitHubGist({ silent: true });
+  }, 1400);
+}
+
+async function githubGistRequest(path, { method = "GET", body = null } = {}) {
+  const token = state.sync.token.trim();
+  const url = `${getGithubApiBase()}${path}`;
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  if (!response.ok) {
+    let message = "";
+    try {
+      const err = await response.json();
+      message = err?.message || "";
+    } catch {
+      // ignore
+    }
+    const error = new Error(
+      response.status === 401
+        ? "GitHub Token 無效或已過期"
+        : response.status === 403
+          ? "GitHub Token 缺少 gist 權限或達速率上限"
+          : response.status === 404
+            ? "找不到指定的 Gist（請確認權限或清空 Gist ID 重新建立）"
+            : message || `GitHub 同步錯誤 (${response.status})`,
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+async function readRemoteGistPayload(gist) {
+  const file = gist?.files?.[SYNC_FILENAME];
+  if (!file) return null;
+
+  let text = file.content;
+  if (file.truncated && file.raw_url) {
+    const rawResp = await fetch(file.raw_url);
+    if (rawResp.ok) text = await rawResp.text();
+  }
+  if (!text) return null;
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function syncWithGitHubGist({ silent = false } = {}) {
+  if (!isSyncConfigured()) {
+    if (!silent) {
+      showToast("請先輸入 GitHub Token");
+      openSyncSettings();
+    }
+    return false;
+  }
+  if (!navigator.onLine) {
+    if (!silent) showToast("目前為離線狀態，恢復連線後將自動同步");
+    return false;
+  }
+  if (isSyncing) {
+    pendingResync = true;
+    return false;
+  }
+
+  isSyncing = true;
+  pendingResync = false;
+  syncCloudUI({ syncing: true });
+
+  try {
+    let remoteGist = null;
+
+    // 1. Fetch existing Gist by ID if already bound
+    if (state.sync.gistId) {
+      try {
+        remoteGist = await githubGistRequest(`/gists/${encodeURIComponent(state.sync.gistId)}`);
+      } catch (err) {
+        if (err?.status === 404) {
+          state.sync.gistId = "";
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    // 2. Auto-discover existing private sync Gist in user's account
+    if (!remoteGist) {
+      const gists = await githubGistRequest("/gists?per_page=100");
+      const found = Array.isArray(gists) ? gists.find((g) => g?.files && g.files[SYNC_FILENAME]) : null;
+      if (found) {
+        state.sync.gistId = found.id;
+        remoteGist = await githubGistRequest(`/gists/${encodeURIComponent(found.id)}`);
+      }
+    }
+
+    const localPayload = buildLocalSyncPayload();
+
+    if (remoteGist) {
+      const remotePayload = await readRemoteGistPayload(remoteGist);
+      const merged = remotePayload ? mergeSyncPayloads(localPayload, remotePayload) : localPayload;
+
+      await applyMergedPayloadLocally(merged);
+
+      // Only PATCH GitHub if merged state differs from remote
+      const remoteFp = remotePayload ? canonicalSyncFingerprint(remotePayload) : "";
+      const mergedFp = canonicalSyncFingerprint(merged);
+      if (remoteFp !== mergedFp) {
+        await githubGistRequest(`/gists/${encodeURIComponent(remoteGist.id)}`, {
+          method: "PATCH",
+          body: {
+            files: {
+              [SYNC_FILENAME]: {
+                content: JSON.stringify(merged, null, 2),
+              },
+            },
+          },
+        });
+      }
+      state.sync.gistId = remoteGist.id;
+    } else {
+      // 3. First-time setup: create a new Secret (private) Gist
+      const created = await githubGistRequest("/gists", {
+        method: "POST",
+        body: {
+          description: "泰語快查 - 跨裝置雲端同步（常用句庫與收藏詞彙）",
+          public: false,
+          files: {
+            [SYNC_FILENAME]: {
+              content: JSON.stringify(localPayload, null, 2),
+            },
+          },
+        },
+      });
+      state.sync.gistId = created.id;
+    }
+
+    state.sync.lastSyncedAt = Date.now();
+    saveJson(STORAGE_KEYS.sync, state.sync);
+
+    if (!silent) {
+      showToast(`雲端同步完成！常用句 ${state.savedSentences.length} 句 · 收藏 ${state.favorites.size} 個`);
+    }
+    return true;
+  } catch (error) {
+    if (!silent) {
+      showToast(error instanceof Error ? error.message : "雲端同步失敗，請稍後再試");
+    }
+    return false;
+  } finally {
+    isSyncing = false;
+    syncCloudUI({ syncing: false });
+    if (pendingResync && navigator.onLine) {
+      pendingResync = false;
+      scheduleAutoSync();
+    }
+  }
+}
+
+function openSyncSettings() {
+  switchView("libraryView");
+  window.setTimeout(() => {
+    elements.syncSettingsCard?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!state.sync.token.trim()) {
+      elements.syncGithubToken?.focus();
+    }
+  }, 120);
+}
+
+function exportSyncBackupJson() {
+  const payload = buildLocalSyncPayload();
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const dateStr = new Date().toISOString().slice(0, 10);
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `thai-dictionary-backup-${dateStr}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  showToast(`已匯出備份（常用句 ${payload.savedSentences.length} 句 · 收藏 ${state.favorites.size} 個）`);
+}
+
+async function importSyncBackupJson(file) {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || (!Array.isArray(parsed.savedSentences) && !parsed.favorites)) {
+      throw new Error("檔案格式不正確，請選擇由「泰語快查」匯出的 JSON 備份檔。");
+    }
+
+    const localPayload = buildLocalSyncPayload();
+    const merged = mergeSyncPayloads(localPayload, parsed);
+    await applyMergedPayloadLocally(merged);
+    syncCloudUI();
+    scheduleAutoSync();
+
+    showDialog(
+      "備份已合併還原",
+      `目前共有 ${state.savedSentences.length} 句常用句及 ${state.favorites.size} 個收藏詞彙（已與現有資料智能合併）。`,
+      true,
+    );
+  } catch (error) {
+    showDialog("無法匯入備份", error instanceof Error ? error.message : "請確認 JSON 檔案格式後再試。", false);
+  } finally {
+    elements.backupJsonInput.value = "";
+  }
+}
+
 /* ==================== Recents, Library, Theme & Navigation ==================== */
 
 function addRecent(query) {
@@ -2436,6 +3006,7 @@ function updateLibraryDetails() {
     : "—";
   syncTtsSettingsUI();
   syncDeepseekSettingsUI();
+  syncCloudUI();
 }
 
 function applyTheme(theme) {
@@ -2516,6 +3087,7 @@ function switchView(viewId) {
 
   if (viewId === "translateView") {
     syncDeepseekSettingsUI();
+    syncCloudUI();
     renderTranslateHistory();
     renderSavedSentences();
   }
@@ -2831,6 +3403,42 @@ function bindEvents() {
   elements.saveDeepseekBtn.addEventListener("click", () => saveDeepseekSettingsFromInputs());
   elements.testDeepseekBtn.addEventListener("click", testDeepseekTranslation);
 
+  // Cross-Device Cloud Sync (GitHub Gist + JSON Backup)
+  elements.savedSyncActionBtn.addEventListener("click", () => {
+    if (isSyncConfigured()) {
+      syncWithGitHubGist({ silent: false });
+    } else {
+      openSyncSettings();
+    }
+  });
+  elements.toggleSyncTokenVisibility.addEventListener("click", () => {
+    const isPassword = elements.syncGithubToken.type === "password";
+    elements.syncGithubToken.type = isPassword ? "text" : "password";
+    elements.toggleSyncTokenVisibility.textContent = isPassword ? "隱藏" : "顯示";
+  });
+  elements.saveAndSyncBtn.addEventListener("click", async () => {
+    saveSyncSettingsFromInputs();
+    if (!isSyncConfigured()) {
+      showToast("已清除雲端同步 Token（僅保留本機資料）");
+      return;
+    }
+    await syncWithGitHubGist({ silent: false });
+  });
+  elements.syncNowBtn.addEventListener("click", () => {
+    saveSyncSettingsFromInputs();
+    syncWithGitHubGist({ silent: false });
+  });
+  elements.syncAutoToggle.addEventListener("change", () => {
+    state.sync.autoSync = elements.syncAutoToggle.checked;
+    saveJson(STORAGE_KEYS.sync, state.sync);
+  });
+  elements.exportBackupBtn.addEventListener("click", exportSyncBackupJson);
+  elements.importBackupBtn.addEventListener("click", () => elements.backupJsonInput.click());
+  elements.backupJsonInput.addEventListener("change", () => {
+    const [file] = elements.backupJsonInput.files;
+    if (file) importSyncBackupJson(file);
+  });
+
   // CSV Import & General Settings
   document.querySelectorAll(".import-trigger").forEach((button) => {
     button.addEventListener("click", () => elements.csvInput.click());
@@ -2853,7 +3461,12 @@ function bindEvents() {
     btn.addEventListener("click", () => applyTheme(btn.dataset.theme));
   });
   elements.dialogClose.addEventListener("click", () => elements.importDialog.close());
-  window.addEventListener("online", updateNetworkStatus);
+  window.addEventListener("online", () => {
+    updateNetworkStatus();
+    if (isSyncConfigured() && state.sync.autoSync) {
+      syncWithGitHubGist({ silent: true });
+    }
+  });
   window.addEventListener("offline", updateNetworkStatus);
   const isStandalone = () =>
     window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -2950,6 +3563,11 @@ async function initialize() {
   renderTranslateHistory();
   renderSavedSentences();
   buildFlashcardSession({ shuffle: true });
+
+  // Silently sync with GitHub Gist in background on startup
+  if (isSyncConfigured() && state.sync.autoSync && navigator.onLine) {
+    syncWithGitHubGist({ silent: true });
+  }
 }
 
 initialize();
