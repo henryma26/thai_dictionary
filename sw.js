@@ -1,4 +1,4 @@
-const CACHE_NAME = "thai-pocket-dictionary-v8";
+const CACHE_NAME = "thai-pocket-dictionary-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -10,6 +10,8 @@ const APP_SHELL = [
   "./icon-512.png",
   "./apple-touch-icon.png",
 ];
+
+const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js", "/styles.css", "/manifest.webmanifest"]);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -25,11 +27,18 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+function isCodeAsset(pathname) {
+  for (const suffix of NETWORK_FIRST_PATHS) {
+    if (pathname === suffix || pathname.endsWith(suffix)) return true;
+  }
+  return false;
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
 
   const url = new URL(event.request.url);
-  // Never intercept cross-origin requests (such as ElevenLabs API calls)
+  // Never intercept cross-origin requests (ElevenLabs, DeepSeek, GitHub Gist, Google Fonts)
   if (url.origin !== self.location.origin) return;
 
   if (event.request.mode === "navigate") {
@@ -47,20 +56,34 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-While-Revalidate for same-origin app assets so updates roll out cleanly
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(event.request);
-      const networkPromise = fetch(event.request)
+  // Network-First for HTML/JS/CSS/manifest so index.html and app.js never go out of sync online
+  if (isCodeAsset(url.pathname)) {
+    event.respondWith(
+      fetch(event.request)
         .then((response) => {
           if (response.ok) {
-            cache.put(event.request, response.clone());
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }
           return response;
         })
-        .catch(() => null);
+        .catch(() => caches.match(event.request)),
+    );
+    return;
+  }
 
-      return cached || (await networkPromise) || Response.error();
-    }),
+  // Cache-First for static icons/images
+  event.respondWith(
+    caches.match(event.request).then(
+      (cached) =>
+        cached ||
+        fetch(event.request).then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        }),
+    ),
   );
 });

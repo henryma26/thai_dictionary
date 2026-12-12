@@ -347,8 +347,22 @@ function openDatabase() {
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      request.onblocked = () => {
+        dbPromise = null;
+        reject(new Error("本機資料庫正被本網站其他分頁佔用，請關閉其他分頁並重新整理後再試。"));
+      };
+      request.onerror = () => {
+        dbPromise = null;
+        reject(request.error);
+      };
     });
   }
   return dbPromise;
@@ -572,7 +586,40 @@ function stripThaiTones(value) {
 }
 
 function normalizeHeader(value) {
-  return normalize(value).replace(/\s/g, "");
+  return normalize(value).replace(/[\s\u200B-\u200D\uFEFF]/g, "");
+}
+
+async function readCsvFileText(file) {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+
+  // Check BOMs first (UTF-8 BOM, UTF-16LE/BE from Excel on Windows/macOS)
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes.subarray(3));
+  }
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+    }
+  }
+
+  // Try strict UTF-8 first
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    // Fallback for Hong Kong / Taiwan / Mainland / Thai Excel ANSI exports
+    for (const encoding of ["big5", "gb18030", "windows-874"]) {
+      try {
+        return new TextDecoder(encoding, { fatal: true }).decode(buffer);
+      } catch {
+        // try next encoding
+      }
+    }
+    return new TextDecoder("utf-8").decode(buffer);
+  }
 }
 
 function cleanTtsText(value) {
@@ -592,8 +639,29 @@ function stableId(title, meaning) {
   return `word-${(hash >>> 0).toString(36)}`;
 }
 
+function detectCsvDelimiter(source) {
+  const firstLine = source.split(/\r?\n/, 1)[0] || "";
+  const countChar = (ch) => {
+    let count = 0;
+    let inQuotes = false;
+    for (let i = 0; i < firstLine.length; i += 1) {
+      if (firstLine[i] === '"') inQuotes = !inQuotes;
+      else if (firstLine[i] === ch && !inQuotes) count += 1;
+    }
+    return count;
+  };
+  const commaCount = countChar(",");
+  const tabCount = countChar("\t");
+  const semiCount = countChar(";");
+  if (commaCount > 0) return ",";
+  if (tabCount >= semiCount && tabCount > 0) return "\t";
+  if (semiCount > 0) return ";";
+  return ",";
+}
+
 function parseCsv(text) {
-  const source = text.replace(/^\uFEFF/, "");
+  const source = String(text ?? "").replace(/^\uFEFF/, "");
+  const delimiter = detectCsvDelimiter(source);
   const rows = [];
   let row = [];
   let field = "";
@@ -606,10 +674,15 @@ function parseCsv(text) {
       if (inQuotes && source[index + 1] === '"') {
         field += '"';
         index += 1;
+      } else if (inQuotes) {
+        inQuotes = false;
+      } else if (field === "") {
+        inQuotes = true;
       } else {
-        inQuotes = !inQuotes;
+        // Literal quote inside an unquoted field (e.g. 5" screen)
+        field += '"';
       }
-    } else if (character === "," && !inQuotes) {
+    } else if (character === delimiter && !inQuotes) {
       row.push(field);
       field = "";
     } else if ((character === "\n" || character === "\r") && !inQuotes) {
@@ -623,7 +696,6 @@ function parseCsv(text) {
     }
   }
 
-  if (inQuotes) throw new Error("CSV 內有未關閉的雙引號。");
   row.push(field);
   if (row.some((cell) => cell.trim() !== "")) rows.push(row);
   return rows;
@@ -633,17 +705,34 @@ function entriesFromCsv(text) {
   const rows = parseCsv(text);
   if (rows.length < 2) throw new Error("CSV 沒有可匯入的詞彙。");
 
-  const headers = rows[0].map(normalizeHeader);
-  const titleAliases = ["標題", "泰文", "thai", "thaitext"];
-  const meaningAliases = ["中文/英文意思", "英文/中文意思", "英文/中文", "中文/英文", "translation", "meaning"];
-  const remarkAliases = ["remark", "remarks", "備註", "註解"];
+  const rawHeaders = rows[0].map((h) => String(h ?? "").trim());
+  const headers = rawHeaders.map(normalizeHeader);
+  const titleAliases = ["標題", "泰文", "泰語", "詞彙", "單字", "名稱", "thai", "thaitext", "word", "title", "name"];
+  const meaningAliases = [
+    "中文/英文意思",
+    "英文/中文意思",
+    "英文/中文",
+    "中文/英文",
+    "中文意思",
+    "英文意思",
+    "中文",
+    "意思",
+    "翻譯",
+    "解釋",
+    "translation",
+    "meaning",
+    "english",
+    "chinese",
+  ];
+  const remarkAliases = ["remark", "remarks", "備註", "備注", "註解", "筆記", "note", "notes"];
   const findColumn = (aliases) => headers.findIndex((header) => aliases.includes(header));
   const titleIndex = findColumn(titleAliases);
   const meaningIndex = findColumn(meaningAliases);
   const remarkIndex = findColumn(remarkAliases);
 
   if (titleIndex < 0 || meaningIndex < 0) {
-    throw new Error("找不到「標題」及「中文/英文意思」欄位。");
+    const preview = rawHeaders.filter(Boolean).slice(0, 6).join("、") || "（空白）";
+    throw new Error(`找不到「標題／泰文」及「中文/英文意思」欄位。目前檔案偵測到的欄位：${preview}`);
   }
 
   let skipped = 0;
@@ -3026,7 +3115,7 @@ function applyTheme(theme) {
 
 async function importCsv(file) {
   try {
-    const text = await file.text();
+    const text = await readCsvFileText(file);
     const parsed = entriesFromCsv(text);
     if (
       state.entries.length > 0 &&
@@ -3061,6 +3150,7 @@ function showDialog(title, message, success) {
   elements.dialogTitle.textContent = title;
   elements.dialogMessage.textContent = message;
   if (typeof elements.importDialog.showModal === "function") {
+    if (elements.importDialog.open) elements.importDialog.close();
     elements.importDialog.showModal();
   } else {
     window.alert(`${title}\n\n${message}`);
